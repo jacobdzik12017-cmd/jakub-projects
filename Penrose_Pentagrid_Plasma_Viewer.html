@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Filiżanka, torus plazmowy i atom — wspólny panel</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 12px; background: #0d1117; color: #c9d1d9;
+         font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column;
+         align-items: center; gap: 16px; }
+  .panels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
+            width: 100%; max-width: 420px; }
+  .panel { width: 100%; }
+  @media (min-width: 860px) {
+    .panels { max-width: 880px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1300px) {
+    .panels { max-width: 1330px; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+  }
+  h1 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+  canvas { width: 100%; max-width: 400px; aspect-ratio: 1; display: block; margin: 0 auto;
+           border-radius: 12px; background: #0d1117; }
+  canvas.wide { aspect-ratio: 4 / 3; }
+  label { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  label span { width: 90px; }
+  input[type=range] { flex: 1; }
+  button { background: #1f2a37; color: #7FFFD4; border: 1px solid #2f4f4f;
+           border-radius: 8px; padding: 8px 14px; font: inherit; }
+  .ro { display: flex; gap: 14px; flex-wrap: wrap; font-variant-numeric: tabular-nums; margin: 6px 0 10px; }
+  .turb { color: #ff9d6b; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
+  .presets button { padding: 6px 10px; font-size: 13px; }
+  .note { margin: 8px 0 0; font-size: 12.5px; color: #8b949e; }
+</style>
+</head>
+<body>
+<main class="panels">
+<div class="panel">
+  <h1>1. Filiżanka: źródło reżimu (m, Ω/ν)</h1>
+  <canvas id="cup" class="wide" role="img" aria-label="Sześciokąt na powierzchni cieczy w filiżance"></canvas>
+  <label><span>Obrót Ω</span><input id="spin" type="range" min="0.2" max="2.5" step="0.01" value="1"></label>
+  <label><span>Lepkość ν</span><input id="visc" type="range" min="0.04" max="0.4" step="0.005" value="0.15"></label>
+  <div class="ro"><span>boków m: <b id="m">–</b></span><span>Ω/ν: <b id="re">–</b></span><span id="reg" aria-live="polite">–</span></div>
+  <div class="presets" role="group" aria-label="Presety scenariuszów">
+    <button class="preset" type="button" data-spin="0.55" data-visc="0.35">Trójkąt laminarny</button>
+    <button class="preset" type="button" data-spin="1.1" data-visc="0.15">Sześciokąt Saturna</button>
+    <button class="preset" type="button" data-spin="2.5" data-visc="0.1">Rozpad turbulentny</button>
+  </div>
+  <button id="stir" type="button">Zakręć łyżeczką</button>
+  <button id="pause" type="button" aria-pressed="false">Pauza</button>
+  <p class="note">Wielokątny wir na powierzchni cieczy to ta sama rodzina modów,
+  co sześciokąt Saturna i niestabilności w plazmie — wszystkie trzy panele czytają
+  jeden reżim Ω/ν.</p>
+</div>
+<div class="panel">
+  <h1>2. Torus plazmowy (czyta ten sam reżim)</h1>
+  <canvas id="tor" role="img" aria-label="Torus plazmowy w kształcie wielokąta"></canvas>
+</div>
+<div class="panel">
+  <h1>3. Atom: orbita reaguje na Ω, chmura 1s nie</h1>
+  <canvas id="atm" role="img" aria-label="Elektron na orbicie z precesją i nutacją albo chmura gęstości 1s"></canvas>
+  <button id="atomMode" type="button" aria-pressed="false">Widok: orbita</button>
+</div>
+</main>
+
+<script>
+  const TAU = Math.PI * 2;
+  const $ = id => document.getElementById(id);
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const sstep = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  const DPR = Math.min(2, window.devicePixelRatio || 1);
+  const B = x => x * DPR;                       // shadowBlur ignoruje transformację
+
+  function setup(c, h) {
+    c.width = 400 * DPR; c.height = h * DPR;
+    const x = c.getContext('2d');
+    x.scale(DPR, DPR);
+    return x;
+  }
+  const tctx = setup($('tor'), 400), actx = setup($('atm'), 400), cctx = setup($('cup'), 300);
+
+  // ---------- Stan wspólny (jak w filiżance) ----------
+  const st = { spin: 1, visc: 0.15, t: 0, stir: 0 };
+
+  function regime(es, v) {
+    const raw = clamp(2.6 + 3.6 * es - 4 * v, 2, 8);   // m ułamkowe: płynne przejścia
+    const re = es / v;
+    return { raw, m: Math.round(raw), re, turb: re > 16, tw: sstep((re - 12) / 8) };
+  }
+
+  // Promień jednostkowy dla całkowitego m; tw = udział turbulencji 0..1
+  function unitR(th, m, tw, t) {
+    const phi = 0.3 * t;
+    let r;
+    if (m <= 2) {
+      r = 1 + 0.24 * Math.cos(2 * (th - phi));
+    } else {
+      const sec = TAU / m;
+      const a = (((th - phi) % sec) + sec) % sec - sec / 2;
+      r = 0.095 + 0.9 * Math.cos(Math.PI / m) / Math.cos(a);
+    }
+    r *= 1 + (1 - tw) * 0.015 * Math.sin(th * m - t * 0.8)
+           + tw * (0.11 * Math.sin(th * (m + 3) + t * 2.1) * Math.cos(2 * th - t * 1.3)
+                   + 0.05 * Math.sin(9 * th - 3.1 * t));
+    return r;
+  }
+  function shapeR(th, rg, t) {
+    const m0 = Math.floor(rg.raw), m1 = Math.min(8, m0 + 1), w = rg.raw - m0;
+    return (1 - w) * unitR(th, m0, rg.tw, t) + w * unitR(th, m1, rg.tw, t);
+  }
+
+  // ---------- Filiżanka ----------
+  // Dyskretne m => dwa pełne kontury z wagami (1-w) i w, bez ułamkowej liczby boków
+  const CUP_RIM = 150, CUP_RV = 110, CUP_SQ = 0.45, CUP_Y = 140;
+  const cupTr = Array.from({ length: 22 }, (_, i) =>
+    ({ th: i / 22 * TAU, rho: 0.3 + 0.7 * ((i * 7) % 22) / 22 }));
+
+  function drawCup(rg, es, dt) {
+    const c = cctx, t = st.t;
+    c.globalCompositeOperation = 'source-over';
+    c.fillStyle = '#0d1117';
+    c.fillRect(0, 0, 400, 300);
+
+    // ściany i dno
+    c.save();
+    c.strokeStyle = 'rgba(255,255,255,0.16)'; c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(200 - CUP_RIM, CUP_Y); c.lineTo(200 - CUP_RIM, CUP_Y + 105);
+    c.ellipse(200, CUP_Y + 105, CUP_RIM, CUP_RIM * CUP_SQ, 0, Math.PI, 0, true);
+    c.lineTo(200 + CUP_RIM, CUP_Y);
+    c.stroke();
+    c.restore();
+
+    // powierzchnia cieczy
+    c.save();
+    c.translate(200, CUP_Y);
+    c.scale(1, CUP_SQ);
+    c.fillStyle = '#0d2b3a';
+    c.beginPath(); c.arc(0, 0, CUP_RIM - 6, 0, TAU); c.fill();
+
+    const m0 = Math.floor(rg.raw), m1 = Math.min(8, m0 + 1), w = rg.raw - m0;
+    const contour = (m, a) => {
+      c.beginPath();
+      for (let i = 0; i <= NB; i++) {
+        const th = i / NB * TAU, r = unitR(th, m, rg.tw, t) * CUP_RV;
+        i ? c.lineTo(Math.cos(th) * r, Math.sin(th) * r) : c.moveTo(Math.cos(th) * r, Math.sin(th) * r);
+      }
+      c.closePath();
+      c.globalAlpha = a * 0.55; c.fillStyle = '#16455c'; c.fill();
+      c.globalAlpha = a; c.strokeStyle = '#00CED1'; c.lineWidth = 1.6; c.stroke();
+      c.globalAlpha = 1;
+    };
+    contour(m0, 1 - w);
+    if (w > 0.001) contour(m1, w);
+
+    // znaczniki: wewnątrz wiru krążą szybciej
+    c.fillStyle = '#7FFFD4';
+    for (const p of cupTr) {
+      p.th += es * 1.2 * (1.25 - p.rho) * dt;
+      const wob = 1 + rg.tw * 0.08 * Math.sin(p.th * 5 + t * 3);
+      const r = shapeR(p.th, rg, t) * CUP_RV * p.rho * wob;
+      c.globalAlpha = 0.8;
+      c.beginPath(); c.arc(Math.cos(p.th) * r, Math.sin(p.th) * r, 2, 0, TAU); c.fill();
+    }
+    c.globalAlpha = 1;
+    c.restore();
+
+    // złoty rant
+    c.save();
+    c.strokeStyle = '#d4af37'; c.lineWidth = 3;
+    c.beginPath(); c.ellipse(200, CUP_Y, CUP_RIM, CUP_RIM * CUP_SQ, 0, 0, TAU); c.stroke();
+    c.restore();
+  }
+
+  // ---------- Torus plazmowy ----------
+  const RPX = 90, SQ = 0.6, NB = 180;
+  const rad = new Float32Array(NB + 1);
+  let flicker = 1;
+
+  function pathAt(off) {
+    tctx.beginPath();
+    for (let i = 0; i <= NB; i++) {
+      const th = i / NB * TAU, r = rad[i] * RPX + off;
+      const x = Math.cos(th) * r, y = Math.sin(th) * r;
+      i ? tctx.lineTo(x, y) : tctx.moveTo(x, y);
+    }
+    tctx.closePath();
+  }
+  function layer(off, width, color, o) {
+    o = o || {};
+    tctx.save();
+    tctx.globalAlpha = o.alpha == null ? 1 : o.alpha;
+    if (o.add) tctx.globalCompositeOperation = 'lighter';
+    tctx.shadowColor = color; tctx.shadowBlur = o.blur || 0;
+    tctx.strokeStyle = color; tctx.lineWidth = width; tctx.lineJoin = 'round';
+    pathAt(off); tctx.stroke();
+    tctx.restore();
+  }
+
+  // Łuki gromadzą się przy wierzchołkach wielokąta
+  function pickAngle(rg, t) {
+    // wierzchołek z m0 lub m1, z wagami (1-w) i w, jak przy mieszaniu kształtu
+    const m0 = Math.floor(rg.raw), w = rg.raw - m0;
+    const m = (Math.random() < w && m0 < 8) ? m0 + 1 : m0;
+    if (m >= 3 && Math.random() < 0.6) {
+      const k = Math.floor(Math.random() * m);
+      return 0.3 * t + k * TAU / m + (Math.random() - 0.5) * 0.25;
+    }
+    return Math.random() * TAU;
+  }
+  function drawArc(rg, t) {
+    tctx.save();
+    tctx.globalCompositeOperation = 'lighter';
+    tctx.strokeStyle = '#E0FFFF'; tctx.shadowColor = '#00CED1';
+    tctx.shadowBlur = B(15); tctx.lineWidth = 1.5;
+    const a0 = pickAngle(rg, t), len = 0.4 + Math.random() * 0.8, steps = 10;
+    const amp = 8 + 14 * rg.tw;
+    tctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const a = a0 + len * i / steps;
+      const jit = (i === 0 || i === steps) ? 0 : (Math.random() - 0.3) * amp;
+      const r = shapeR(a, rg, t) * RPX - 3 + jit;
+      i ? tctx.lineTo(Math.cos(a) * r, Math.sin(a) * r) : tctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    tctx.stroke();
+    tctx.restore();
+  }
+
+  const sparks = [];
+  function spawnSpark(rg, t) {
+    const a = pickAngle(rg, t);
+    sparks.push({ a, r: shapeR(a, rg, t) * RPX, len: 8 + Math.random() * 22,
+                  life: 1, decay: 0.08 + Math.random() * 0.1 });
+  }
+  function drawSparks(k) {
+    tctx.save();
+    tctx.globalCompositeOperation = 'lighter';
+    tctx.lineCap = 'round';
+    for (const s of sparks) {
+      tctx.beginPath();
+      tctx.moveTo(Math.cos(s.a) * s.r, Math.sin(s.a) * s.r);
+      for (let i = 1; i <= 3; i++) {
+        const u = i / 3, jit = (Math.random() - 0.5) * 14 * u, rr = s.r + s.len * u;
+        const aa = s.a + jit / rr;
+        tctx.lineTo(Math.cos(aa) * rr, Math.sin(aa) * rr);
+      }
+      tctx.strokeStyle = `rgba(127,255,212,${Math.max(0, s.life)})`;
+      tctx.lineWidth = 1.5 * Math.max(0, s.life);
+      tctx.shadowColor = '#7FFFD4'; tctx.shadowBlur = B(10 * Math.max(0, s.life));
+      tctx.stroke();
+      s.r += 2.5 * k; s.life -= s.decay * k;
+    }
+    tctx.restore();
+    for (let i = sparks.length - 1; i >= 0; i--) if (sparks[i].life <= 0) sparks.splice(i, 1);
+  }
+
+  function drawTorus(rg, dt) {
+    const t = st.t, k = dt * 60;
+    for (let i = 0; i <= NB; i++) rad[i] = shapeR(i / NB * TAU, rg, t);
+    if (Math.random() < 0.3 * k) flicker = 0.75 + Math.random() * 0.45;
+
+    tctx.globalCompositeOperation = 'source-over';
+    tctx.fillStyle = '#0d1117';
+    tctx.fillRect(0, 0, 400, 400);
+
+    tctx.save();
+    tctx.translate(200, 200);
+    tctx.scale(1, SQ);
+    // rurka: ciemne brzegi, jaśniejszy grzbiet
+    layer(-3, 7, '#3a414c');
+    layer(-3.4, 4.5, '#6b7785');
+    layer(-4.2, 1.6, '#c8d3de', { alpha: 0.8 });
+    // plazma
+    layer(-1.6, 3 * flicker, '#00CED1', { alpha: 0.55, blur: B(30 * flicker), add: true });
+    layer(-1.6, 1.4, '#7FFFD4', { alpha: 0.7, blur: B(14), add: true });
+    layer(10, 2, '#7FFFD4', { alpha: 0.3, blur: B(12), add: true });
+
+    if (Math.random() < (0.2 + 0.5 * rg.tw) * k) drawArc(rg, t);
+    if (Math.random() < (0.06 + 0.3 * rg.tw) * k) spawnSpark(rg, t);
+    drawSparks(k);
+    tctx.restore();
+  }
+
+  // ---------- Atom (model poglądowy) ----------
+  const AR = 110, AF = 500, TRAIL_SEC = 0.8;
+  const NOD_AMP = 0.55, NOD_FREQ = 0.7;
+  const trail = [];
+  let atomT = 0, atomPhi = 0, atomPsi = 0;
+  let atomMode = 'orbit';                       // 'orbit' | 'cloud'
+  // Chmura 1s: próbki z P(r) ∝ r² e^(−2r/a0) (Gamma(3), skala a0/2), kierunek izotropowy
+  const A0 = 40, CLOUD_LIFE = 0.9, CLOUD_MAX = 1500;
+  const cloud = [];
+  let cloudAcc = 0;
+  function spawnCloud(n) {
+    for (let i = 0; i < n; i++) {
+      const r = -(Math.log(1 - Math.random()) + Math.log(1 - Math.random()) + Math.log(1 - Math.random())) / 2 * A0;
+      if (r > 170) continue;
+      const z = 2 * Math.random() - 1, ph = Math.random() * TAU, q = Math.sqrt(1 - z * z);
+      cloud.push({ x: q * Math.cos(ph) * r, y: q * Math.sin(ph) * r, z: z * r, t: atomT });
+    }
+  }
+  function drawCloud(dt) {
+    cloudAcc += 600 * dt;                       // stan stacjonarny: Ω nie ma wpływu
+    const n = Math.floor(cloudAcc); cloudAcc -= n;
+    spawnCloud(n);
+    let k = 0;
+    while (k < cloud.length && atomT - cloud[k].t > CLOUD_LIFE) k++;
+    if (cloud.length - k > CLOUD_MAX) k = cloud.length - CLOUD_MAX;
+    if (k) cloud.splice(0, k);
+
+    actx.globalCompositeOperation = 'source-over';
+    actx.globalAlpha = 1;
+    actx.fi

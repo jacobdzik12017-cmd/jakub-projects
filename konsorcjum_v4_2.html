@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixel Solar System</title>
+<meta name="claude:search" content="A solar system simulation for phones. The Sun and eight planets move on their orbits while hidden one-step colour shades show gravity, and a slider amplifies them. Tap any spot to read its RGB values.">
+<style>
+body{margin:0;background:#05060a;color:#cfd3dc;font:14px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:12px}
+h1{font-size:18px;margin:0 0 8px}
+canvas{display:block;width:100%;aspect-ratio:1;image-rendering:pixelated;touch-action:manipulation;border-radius:8px}
+label{display:block;margin-top:12px}
+input{width:100%}
+button{font:inherit;color:inherit;background:#1b1f2b;border:1px solid #394055;border-radius:8px;padding:8px 14px;margin:10px 8px 0 0}
+#info{margin-top:10px;min-height:4.5em;font-variant-numeric:tabular-nums}
+small{color:#8a90a0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>Pixel Solar System</h1>
+<canvas id="c" width="360" height="360" aria-label="Animated solar system"></canvas>
+<div id="date"></div>
+<label><span id="al"></span><input id="amp" type="range" min="1" max="40" value="1"></label>
+<label><span id="sl"></span><input id="spd" type="range" min="0" max="100" value="45"></label>
+<button id="pause"></button><button id="now">Today</button>
+<div id="info">Tap a planet or any dark spot to read its pixel.</div>
+<small>Orbit shapes and speeds come from approximate orbital elements, viewed flat from above. Distances are square-root squeezed and body sizes are not to scale. Planet brightness dims with distance, far less steeply than real sunlight. The background shows each planet's pull compared with the Sun's: at ×1 the steps are only a few RGB levels, so raise screen brightness.</small>
+</main>
+<script>
+// name, a (AU), e, mean longitude J2000, perihelion longitude, period (days), mass/Sun, colour
+const P=[
+["Mercury",0.3871,0.2056,252.25,77.46,87.969,1.66e-7,[170,160,150],2],
+["Venus",0.7233,0.0068,181.98,131.60,224.701,2.45e-6,[235,200,130],3],
+["Earth",1.0000,0.0167,100.46,102.94,365.256,3.00e-6,[80,150,255],3],
+["Mars",1.5237,0.0934,-4.55,-23.94,686.98,3.23e-7,[230,100,60],2.5],
+["Jupiter",5.2029,0.0484,34.40,14.73,4332.59,9.55e-4,[215,170,125],6],
+["Saturn",9.5367,0.0539,49.95,92.60,10759.2,2.86e-4,[225,205,140],5],
+["Uranus",19.189,0.0473,313.24,170.95,30688.5,4.37e-5,[130,220,225],4],
+["Neptune",30.070,0.0086,-55.12,44.96,60182,5.15e-5,[80,110,240],4]];
+const $=id=>document.getElementById(id), cv=$("c"), g=cv.getContext("2d",{willReadFrequently:true});
+const W=360,C=180,R=170,AM=31,D=Math.PI/180,J2000=Date.UTC(2000,0,1,12);
+const F=90,off=document.createElement("canvas");off.width=off.height=F;
+const og=off.getContext("2d"),img=og.createImageData(F,F);
+const sc=au=>R*Math.sqrt(au/AM);
+function pos(p,t,E){ // position in AU at t days from J2000
+  const [,a,e,L,w,T]=p;
+  if(E===undefined){const M=((L-w)*D+2*Math.PI*t/T)%(2*Math.PI);E=M;for(let i=0;i<6;i++)E-=(E-e*Math.sin(E)-M)/(1-e*Math.cos(E));}
+  const x=a*(Math.cos(E)-e),y=a*Math.sqrt(1-e*e)*Math.sin(E),c=Math.cos(w*D),s=Math.sin(w*D);
+  return [x*c-y*s,x*s+y*c];
+}
+function screen([x,y]){const r=Math.hypot(x,y),k=sc(r)/r;return [C+x*k,C-y*k];}
+// real position (AU) of every field pixel, undoing the square-root squeeze
+const cell=[];
+for(let j=0;j<F;j++)for(let i=0;i<F;i++){
+  const x=(i+.5)*W/F-C,y=C-(j+.5)*W/F,d=Math.hypot(x,y),au=AM*(d/R)**2;
+  cell.push([x/d*au,y/d*au,au,d]);
+}
+const orbits=P.map(p=>{const a=[];for(let k=0;k<=120;k++)a.push(screen(pos(p,0,k/120*2*Math.PI)));return a;});
+const today=()=>(Date.now()-J2000)/864e5;
+let t=today(),running=!matchMedia("(prefers-reduced-motion:reduce)").matches,last=0,pick=null,shown=[];
+function field(amp){
+  const d=img.data;
+  cell.forEach(([x,y,au,px],n)=>{
+    let r=5,gr=6,b=10+Math.max(0,4-2*Math.log10(au+.1))*.8, dr=0,dg=0,db=b-10;
+    shown.forEach((q,i)=>{
+      const dist=Math.max(Math.hypot(x-q.au[0],y-q.au[1]),.03);
+      const ratio=P[i][6]*(au/dist)**2;
+      const s=Math.min(1,Math.max(0,(Math.log10(ratio)+6)/6))*6/255;
+      dr+=P[i][7][0]*s;dg+=P[i][7][1]*s;db+=P[i][7][2]*s;
+    });
+    d[n*4]=r+dr*amp;d[n*4+1]=gr+dg*amp;d[n*4+2]=10+db*amp;d[n*4+3]=255;
+  });
+  og.putImageData(img,0,0);
+}
+function draw(){
+  const amp=+$("amp").value;
+  shown=P.map(p=>{const au=pos(p,t);return {au,xy:screen(au),r:Math.hypot(...au)};});
+  field(amp);
+  g.imageSmoothingEnabled=false;g.drawImage(off,0,0,W,W);
+  g.strokeStyle="rgba(150,160,190,.18)";g.lineWidth=1;
+  orbits.forEach(o=>{g.beginPath();o.forEach(([x,y],k)=>k?g.lineTo(x,y):g.moveTo(x,y));g.stroke();});
+  dot(C,C,8,"rgb(255,214,90)");
+  shown.forEach((q,i)=>{
+    const p=P[i],k=Math.max(.4,Math.min(1,Math.pow(q.r,-.25)));
+    q.rgb=p[7].map(v=>Math.round(v*k));
+    dot(q.xy[0],q.xy[1],p[8],`rgb(${q.rgb})`);
+    if(i===5){g.strokeStyle=`rgb(${q.rgb})`;g.beginPath();g.ellipse(q.xy[0],q.xy[1],9,3,-.4,0,7);g.stroke();}
+  });
+  $("date").textContent="Date: "+new Date(J2000+t*864e5).toISOString().slice(0,10);
+  $("al").textContent="Amplify hidden shades: ×"+amp;
+  $("sl").textContent="Speed: "+speed().toFixed(speed()<10?1:0)+" days per second";
+  $("pause").textContent=running?"Pause":"Play";
+  report();
+}
+function dot(x,y,r,c){g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill();}
+const speed=()=>$("spd").value==0?0:Math.pow(10,$("spd").value/33.3);
+function report(){
+  if(!pick)return;
+  if(pick.i!==undefined){
+    const q=shown[pick.i],light=100/(q.r*q.r);
+    $("info").textContent=`${P[pick.i][0]}: ${q.r.toFixed(2)} AU from the Sun. Sunlight ${light<10?light.toFixed(2):light.toFixed(0)}% of Earth's at 1 AU. Shown colour RGB(${q.rgb.join(", ")}).`;
+  }else{
+    const v=g.getImageData(pick.x,pick.y,1,1).data;
+    $("info").textContent=`Pixel (${pick.x}, ${pick.y}): RGB(${v[0]}, ${v[1]}, ${v[2]}).`;
+  }
+}
+cv.addEventListener("click",e=>{
+  const b=cv.getBoundingClientRect(),x=Math.floor((e.clientX-b.left)*W/b.width),y=Math.floor((e.clientY-b.top)*W/b.height);
+  let best=null,bd=14;
+  shown.forEach((q,i)=>{const d=Math.hypot(q.xy[0]-x,q.xy[1]-y);if(d<bd){bd=d;best=i;}});
+  pick=best===null?{x:Math.min(W-1,Math.max(0,x)),y:Math.min(W-1,Math.max(0,y))}:{i:best};
+  draw();
+});
+$("pause").onclick=()=>{running=!running;draw();};
+$("now").onclick=()=>{t=today();draw();};
+$("amp").oninput=$("spd").oninput=draw;
+function loop(ms){
+  const dt=Math.min(.1,(ms-last)/1000);
+  if(ms-last>40){if(running){t+=speed()*dt;draw();}last=ms;}
+  requestAnimationFrame(loop);
+}
+draw();requestAnimationFrame(loop);
+</script>
+</body>
+</html>

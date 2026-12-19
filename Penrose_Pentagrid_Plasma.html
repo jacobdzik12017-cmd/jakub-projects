@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Unified Color-as-Physics v2.3 — Milky Way → 4D Solar</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #05060a; color: #d6dae4; font: 14px/1.42 system-ui, -apple-system, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 12px; }
+  h1 { font-size: 18px; margin: 0; letter-spacing: -0.01em; }
+  p.sub { color: #9aa3b5; font-size: 12px; margin: 3px 0 8px; }
+  canvas { display: block; width: 100%; aspect-ratio: 1; image-rendering: pixelated; border-radius: 10px; background: #000; touch-action: none; border: 1px solid #1d2333; }
+  #scale { margin-top: 8px; font-size: 12px; font-variant-numeric: tabular-nums; color: #b8c2d6; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+  button { font: inherit; font-size: 12.5px; color: inherit; background: #1b1f2b; border: 1px solid #394055; border-radius: 8px; padding: 7px 11px; cursor: pointer; touch-action: manipulation; }
+  button.active { background: #2c3650; border-color: #6f86c4; color: #fff; }
+  button.tour { background: #23332b; border-color: #4b8a6b; color: #dff7eb; }
+  button.tour.active { background: #2f5743; border-color: #72c99d; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-top: 10px; }
+  .section-title { grid-column: 1 / -1; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #7e889e; margin-top: 4px; border-bottom: 1px solid #1a2030; padding-bottom: 2px; }
+  label { font-size: 12px; color: #b8c0d0; }
+  label span { display: block; font-variant-numeric: tabular-nums; margin-bottom: 2px; }
+  input[type=range] { width: 100%; margin: 0; }
+  #info { margin-top: 10px; white-space: pre-wrap; background: #0d1018; border: 1px solid #222838; border-radius: 8px; padding: 8px 10px; min-height: 7.2em; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .legend { font-size: 12px; color: #aab2c4; margin-top: 9px; line-height: 1.5; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Unified Color-as-Physics (60 kpc → 4D Solar)</h1>
+  <p class="sub">Invariant RGB across scales: R = Gravity/Density · G = Dark/Hidden · B = Orbital Speed</p>
+  <canvas id="c" width="360" height="360" aria-label="Unified Galactic and 4D Solar System simulation"></canvas>
+  <div id="scale"></div>
+
+  <div class="row">
+    <button id="play">Pause</button>
+    <button id="rev">Reverse</button>
+    <button id="dm" class="active">Dark Matter: ON</button>
+    <button id="low" class="active">Low Power: ON</button>
+    <button id="toSun">Zoom to Solar System</button>
+    <button id="toGal">Back to Galaxy</button>
+    <button id="tourBtn" class="tour">▶ Alice Tour</button>
+    <button id="reset4d">Reset 4D</button>
+  </div>
+
+  <div class="grid">
+    <label><span id="al"></span><input id="amp" type="range" min="1" max="20" step="0.5" value="3"></label>
+    <label><span id="gl"></span><input id="gScale" type="range" min="0.2" max="5" step="0.1" value="1"></label>
+    <label><span id="sl"></span><input id="spd" type="range" min="0" max="100" value="45"></label>
+    <label><span id="zl"></span><input id="zoom" type="range" min="0" max="1500" value="0"></label>
+
+    <div class="section-title">4D Local Slice &amp; Rotation (xw · yw · zw)</div>
+    <label><span id="wl"></span><input id="wSlice" type="range" min="-15" max="15" step="0.25" value="0"></label>
+    <label><span id="xwl"></span><input id="rotXW" type="range" min="-180" max="180" step="1" value="0"></label>
+    <label><span id="ywl"></span><input id="rotYW" type="range" min="-180" max="180" step="1" value="0"></label>
+    <label><span id="zwl"></span><input id="rotZW" type="range" min="-180" max="180" step="1" value="0"></label>
+  </div>
+
+  <div id="info">Tap anywhere to audit Galactic quadrature or 4D Solar acceleration &amp; RGB.</div>
+
+  <div class="legend">
+    <b>Master RGB Legend:</b>
+    <span class="sw" style="background:#f55"></span> <b>R</b> Gravity / density (star density → log |a₄|) &nbsp;
+    <span class="sw" style="background:#5f5"></span> <b>G</b> Hidden / dark (NFW DM share → 4D w-slice distance, ×gScale) &nbsp;
+    <span class="sw" style="background:#55f"></span> <b>B</b> Speed (v_total → 4D orbital speed)<br>
+    1-finger drag to pan · 2-finger pinch or wheel to zoom · Tap to inspect · Local time runs ~45 days per galactic Myr (artistic coupling).
+  </div>
+</main>
+
+<script>
+// ---- LOCKED UNIFIED V2 CONSTANTS ----
+const GAL_MAX_W = 60.0;        // kpc
+const HANDOFF_START_W = 0.02;  // kpc (locked fixed threshold, no slider)
+const GAL_MIN_W = 0.001;       // kpc (~206.265 AU local 4D target)
+const AU_PER_KPC = 206265000;
+
+// Galactic model constants (NFW + Hernquist bulge + exponential disk)
+const RS = 20, C_NFW = 12, MDM_TOT = 1e12, RD = 3, G_GAL = 4.3009e-6;
+const SUN_R = 8.2; // kpc
+
+// Solar System orbital elements + 4D w-amplitude
+// [name, a(AU), e, L_J2000, peri, period(days), mass/Sun, rgb, radius, wAmp]
+const PLANETS = [
+  ["Mercury", 0.3871, 0.2056, 252.25, 77.46, 87.969,  1.66e-7, [170,160,150], 2.5, 0.2],
+  ["Venus",   0.7233, 0.0068, 181.98, 131.60, 224.701, 2.45e-6, [235,200,130], 3.5, 0.4],
+  ["Earth",   1.0000, 0.0167, 100.46, 102.94, 365.256, 3.00e-6, [80,150,255],  3.5, 0.6],
+  ["Mars",    1.5237, 0.0934, -4.55,  -23.94, 686.98,  3.23e-7, [230,100,60],  3.0, 0.9],
+  ["Jupiter", 5.2029, 0.0484, 34.40,  14.73,  4332.59, 9.55e-4, [215,170,125], 6.0, 2.0],
+  ["Saturn",  9.5367, 0.0539, 49.95,  92.60,  10759.2, 2.86e-4, [225,205,140], 5.0, 3.2],
+  ["Uranus",  19.189, 0.0473, 313.24, 170.95, 30688.5, 4.37e-5, [130,220,225], 4.5, 5.0],
+  ["Neptune", 30.070, 0.0086, -55.12, 44.96,  60182,   5.15e-5, [80,110,240],  4.5, 7.0]
+];
+
+const $ = id => document.getElementById(id);
+const cv = $("c"), g = cv.getContext("2d", { willReadFrequently: true });
+const W = 360, C = 180, D = Math.PI / 180;
+
+// State
+let tMyr = 0;
+let solarDays = 0;
+let running = true;
+let dir = 1;
+let dmOn = true;
+let lowPower = true; // Locked phone default: Low Power ON
+let viewW = GAL_MAX_W;
+let cx = 0, cy = 0;
+let pick = null;
+let glide = null;
+let followSun = false;
+let lastGalField = 0;
+let last4DField = 0;
+let stars = [];
+
+// Alice Tour state (12.5s duration, 100ms ticks, 60-step wSlice sweep -5 to +5 AU)
+let tourTimer = null;
+let tourStart = 0;
+let tourWasRunning = true;
+let tourGlidedToSun = false;
+let tourGlidedHome = false;
+
+// Offscreen buffers
+const offGal = document.createElement("canvas");
+const ogGal = offGal.getContext("2d");
+const off4D = document.createElement("canvas");
+const og4D = off4D.getContext("2d");
+
+function hash(x, y) {
+  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+function toneMap(val, amp) {
+  const v = Math.max(0, val);
+  return 255 * (Math.log1p(8 * v * amp) / Math.log1p(8 * (1 + v * amp * 0.25)));
+}
+
+// ---- GALACTIC PHYSICS ----
+function nfwFrac(r) {
+  const x = r / RS;
+  const num = Math.log(1 + x) - x / (1 + x);
+  const den = Math.log(1 + C_NFW) - C_NFW / (1 + C_NFW);
+  return Math.max(0, Math.min(1, num / den));
+}
+
+function galMasses(r) {
+  const mDM = MDM_TOT * nfwFrac(r);
+  const mBulge = 1.5e10 * (r * r) / ((r + 0.6) * (r + 0.6));
+  const mDisk = 5e10 * (1 - Math.exp(-r / RD) * (1 + r / RD));
+  return { mDM, mBulge, mDisk, mBar: mBulge + mDisk };
+}
+
+function galVels(r) {
+  const m = galMasses(r);
+  const rr = Math.max(r, 0.05);
+  const vDM = dmOn ? Math.sqrt(G_GAL * m.mDM / rr) : 0;
+  const vB = Math.sqrt(G_GAL * m.mBulge / rr);
+  const vD = Math.sqrt(G_GAL * m.mDisk / rr);
+  const vT = Math.sqrt(vB * vB + vD * vD + vDM * vDM);
+  return { vB, vD, vDM, vT, m };
+}
+
+function galDensity(r, ang) {
+  const bulge = 2.2 * Math.exp(-r * r / 1.2);
+  const disk = Math.exp(-r / RD);
+  let arm = 0;
+  for (let k = 0; k < 4; k++) {
+    const spiral = ((ang - Math.log(Math.max(r, 0.6) / 0.6) / Math.tan(12 * D) - k * Math.PI / 2 + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    arm += Math.exp(-spiral * spiral * 6);
+  }
+  return Math.min(1, bulge + disk * (0.35 + 0.65 * arm / 1.2));
+}
+
+function sunGalPos(t) {
+  const v = galVels(SUN_R).vT;
+  const om = v / (SUN_R * 977.8);
+  const a = om * t;
+  return [SUN_R * Math.cos(a), SUN_R * Math.sin(a)];
+}
+
+function makeStars() {
+  const N = lowPower ? 700 : 1600;
+  stars = [];
+  for (let i = 0; i < N; i++) {
+    const r = -RD * Math.log(1 - Math.random() * 0.98) + 0.2;
+    const a = Math.random() * Math.PI * 2;
+    stars.push({ r, a, ph: Math.random() * 6.28, tw: 0.4 + Math.random() * 0.6, sz: Math.random() < 0.08 ? 2 : 1 });
+  }
+}
+makeStars();
+
+function buildGalField(amp, gScale) {
+  const F = lowPower ? 96 : (viewW > 10 ? 120 : 160);
+  if (offGal.width !== F) { offGal.width = offGal.height = F; }
+  const img = ogGal.createImageData(F, F);
+  const d = img.data;
+  const half = viewW / 2;
+
+  for (let j = 0; j < F; j++) {
+    for (let i = 0; i < F; i++) {
+      const wx = cx - half + (i + 0.5) * (viewW / F);
+      const wy = cy + half - (j + 0.5) * (viewW / F);
+      const r = Math.hypot(wx, wy);
+      const ang = Math.atan2(wy, wx);
+      const dens = galDensity(r, ang);
+      const v = galVels(r);
+      const m = v.m;
+      const rawShare = dmOn ? (m.mDM / (m.mDM + m.mBar + 1e-9)) : 0;
+      const grain = !lowPower ? (hash(i * 0.7, j * 0.7) - 0.5) * 0.1 : 0;
+
+      const R = Math.min(1, dens * (0.92 + grain));
+      const Gc = Math.min(1, rawShare * gScale);
+      const B = Math.min(1, v.vT / 260);
+
+      const n = (j * F + i) * 4;
+      d[n] = toneMap(R, amp);
+      d[n + 1] = toneMap(Gc, amp);
+      d[n + 2] = toneMap(B, amp);
+      d[n + 3] = 255;
+    }
+  }
+  ogGal.putImageData(img, 0, 0);
+}
+
+// ---- 4D SOLAR PHYSICS ----
+function rot4D([x, y, z, w], axw, ayw, azw) {
+  let c, s, nx, ny, nz, nw;
+  c = Math.cos(axw); s = Math.sin(axw);
+  nx = x * c - w * s; nw = x * s + w * c; x = nx; w = nw;
+
+  c = Math.cos(ayw); s = Math.sin(ayw);
+  ny = y * c - w * s; nw = y * s + w * c; y = ny; w = nw;
+
+  c = Math.cos(azw); s = Math.sin(azw);
+  nz = z * c - w * s; nw = z * s + w * c; z = nz; w = nw;
+
+  return [x, y, z, w];
+}
+
+function project4DToScreen([x, y, z, w], wSlice, rotAngles, auWidth) {
+  const v4 = rot4D([x, y, z, w - wSlice], rotAngles.xw, rotAngles.yw, rotAngles.zw);
+  const d4 = 60;
+  const persp = d4 / Math.max(10, d4 - v4[3]);
+  const pxPerAU = W / auWidth;
+  return {
+    v4,
+    persp,
+    xy: [C + (v4[0] * persp - localCxAU) * pxPerAU, C - (v4[1] * persp - localCyAU) * pxPerAU]
+  };
+}
+
+function computePlanets4D(days, wSlice, rotAngles, auWidth) {
+  return PLANETS.map(p => {
+    const [, a, e, L, peri, T, , , , wAmp] = p;
+    const M = ((L - peri) * D + 2 * Math.PI * days / T) % (2 * Math.PI);
+    let E = M;
+    for (let k = 0; k < 6; k++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+    const x = a * (Math.cos(E) - e);
+    const y = a * Math.sqrt(1 - e * e) * Math.sin(E);
+    const cw = Math.cos(peri * D), sw = Math.sin(peri * D);
+    const px = x * cw - y * sw;
+    const py = x * sw + y * cw;
+    const wBody = wAmp * Math.sin(E + peri * D);
+    const r = Math.hypot(px, py);
+    const vOrb = 29.78 * Math.sqrt(Math.max(0.01, 2 / Math.max(r, 0.05) - 1 / a)); // km/s
+    const proj = project4DToScreen([px, py, 0, wBody], wSlice, rotAngles, auWidth);
+    return { au: [px, py, 0, wBody], v4: proj.v4, xy: proj.xy, r, vOrb, persp: proj.persp };
+  });
+}
+
+function accel4D(xAU, yAU, wSlice, rotAngles, bodies) {
+  const inv = rot4D(rot4D(rot4D([xAU, yAU, 0, 0], 0, 0, -rotAngles.zw), 0, -rotAngles.yw, 0), -rotAngles.xw, 0, 0);
+  inv[3] += wSlice;
+  const [sx, sy, sz, sw] = inv;
+  let ax = 0, ay = 0, az = 0, aw = 0;
+
+  // Sun gravity in 4D
+  const rSun = Math.max(Math.hypot(sx, sy, sz, sw), 0.12);
+  const gSun = 1 / (rSun * rSun * rSun);
+  ax += -sx * gSun; ay += -sy * gSun; az += -sz * gSun; aw += -sw * gSun;
+
+  // Planetary gravity wells (boosted for field readability)
+  for (let i = 0; i < bodies.length; i++) {
+    const mu = PLANETS[i][6] * 650;
+    const b = bodies[i].au;
+    const dx = b[0] - sx, dy = b[1] - sy, dz = b[2] - sz, dw = b[3] - sw;
+    const dist = Math.max(Math.hypot(dx, dy, dz, dw), 0.22);
+    const gp = mu / (dist * dist * dist);
+    ax += dx * gp; ay += dy * gp; az += dz * gp; aw += dw * gp;
+  }
+
+  const aRot = rot4D([ax, ay, az, aw], rotAngles.xw, rotAngles.yw, rotAngles.zw);
+  const mag = Math.hypot(ax, ay, az, aw); // |a4|
+  const vLocal = Math.min(65, 29.78 / Math.sqrt(Math.max(Math.hypot(xAU, yAU, wSlice), 0.15)));
+  return { ax: aRo

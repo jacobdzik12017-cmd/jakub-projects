@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Penrose Pentagrid — plasma-safe viewer</title>
+<style>
+  html,body{margin:0;height:100%;background:#07080c;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh;touch-action:none}
+  #hud{position:fixed;left:50%;bottom:9%;transform:translateX(-50%);
+       font:12px/1.55 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em;
+       color:rgba(242,184,75,.8);white-space:pre;text-align:center;
+       background:rgba(7,8,12,.88);padding:8px 16px;border-radius:6px;
+       pointer-events:none;opacity:0;transition:opacity .7s}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<script>
+// ==CORE-START==
+// De Bruijn pentagrid dual:  K_j(z) = floor(Re(z*zeta^-j) + gamma_j),  f(z) = sum_j K_j(z) zeta^j.
+// Every intersection of a line of family j (index a) with a line of family k (index b) is dual to one rhombus
+// whose four vertices are f of the four pentagrid regions around that intersection.
+const TAU = Math.PI * 2;
+const CZ = [0, 1, 2, 3, 4].map(j => Math.cos(TAU * j / 5));
+const SZ = [0, 1, 2, 3, 4].map(j => Math.sin(TAU * j / 5));
+const GAMMA0 = [0.2137, -0.3412, 0.1086, 0.3071, -0.2882];   // generic offsets, sum = 0 (no 3 lines concurrent)
+
+// gamma(phi, psi): phi = phason amplitude, psi = phason direction. The added vector cos(2*TAU*j/5+psi) sums to 0,
+// so sum(gamma_j)=0 is preserved (re-normalised anyway).
+function gammaFor(phi, psi) {
+  const g = []; let m = 0;
+  for (let j = 0; j < 5; j++) { g[j] = GAMMA0[j] + phi * Math.cos(2 * TAU * j / 5 + psi); m += g[j]; }
+  m /= 5;
+  return g.map(x => x - m);
+}
+
+function makeBuf() { return { n: 0, cap: 0, v: new Float64Array(0), t: new Uint8Array(0), fj: new Uint8Array(0), fk: new Uint8Array(0) }; }
+function growBuf(b, need) {
+  if (need <= b.cap) return;
+  const cap = Math.max(need, b.cap * 2, 4096);
+  const v = new Float64Array(cap * 8); v.set(b.v);
+  const t = new Uint8Array(cap); t.set(b.t);
+  const fj = new Uint8Array(cap); fj.set(b.fj);
+  const fk = new Uint8Array(cap); fk.set(b.fk);
+  b.v = v; b.t = t; b.fj = fj; b.fk = fk; b.cap = cap;
+}
+
+// Fill buf with every rhombus whose centre lies within radius R (tile units, edge length = 1) of (ox,oy).
+// buf.t: 1 = thick (72/108 deg), 0 = thin (36/144 deg).  Vertices: B, B+zeta^j, B+zeta^j+zeta^k, B+zeta^k.
+function buildTiles(gamma, ox, oy, R, buf) {
+  let gx = 0, gy = 0;
+  for (let j = 0; j < 5; j++) { gx += gamma[j] * CZ[j]; gy += gamma[j] * SZ[j]; }
+  // f(z) = (5/2) z + g - sum(frac_j zeta^j)  with |sum(frac_j zeta^j)| < 1.7
+  const zox = (ox - gx) / 2.5, zoy = (oy - gy) / 2.5, zR = (R + 4) / 2.5;
+  const lo = [], hi = [];
+  for (let j = 0; j < 5; j++) {
+    const c = CZ[j] * zox + SZ[j] * zoy;
+    lo[j] = Math.floor(c - zR + gamma[j]); hi[j] = Math.ceil(c + zR + gamma[j]);
+  }
+  const lim = (R + 1.5) * (R + 1.5);
+  let n = 0;
+  for (let j = 0; j < 4; j++) for (let k = j + 1; k < 5; k++) {
+    const det = CZ[j] * SZ[k] - SZ[j] * CZ[k];
+    const d = k - j, thick = (d === 1 || d === 4) ? 1 : 0;
+    for (let a = lo[j]; a <= hi[j]; a++) {
+      const c1 = a - gamma[j];
+      for (let b = lo[k]; b <= hi[k]; b++) {
+        const c2 = b - gamma[k];
+        const px = (c1 * SZ[k] - c2 * SZ[j]) / det, py = (CZ[j] * c2 - CZ[k] * c1) / det;
+        let bx = (a - 1) * CZ[j] + (b - 1) * CZ[k], by = (a - 1) * SZ[j] + (b - 1) * SZ[k];
+        for (let m = 0; m < 5; m++) {
+          if (m === j || m === k) continue;
+          const K = Math.floor(CZ[m] * px + SZ[m] * py + gamma[m]);
+          bx += K * CZ[m]; by += K * SZ[m];
+        }
+        const cx = bx + (CZ[j] + CZ[k]) / 2, cy = by + (SZ[j] + SZ[k]) / 2;
+        const dx = cx - ox, dy = cy - oy;
+        if (dx * dx + dy * dy > lim) continue;
+        if (n >= buf.cap) growBuf(buf, n + 1);
+        const o = n * 8;
+        buf.v[o] = bx;                         buf.v[o + 1] = by;
+        buf.v[o + 2] = bx + CZ[j];             buf.v[o + 3] = by + SZ[j];
+        buf.v[o + 4] = bx + CZ[j] + CZ[k];     buf.v[o + 5] = by + SZ[j] + SZ[k];
+        buf.v[o + 6] = bx + CZ[k];             buf.v[o + 7] = by + SZ[k];
+        buf.t[n] = thick; buf.fj[n] = j; buf.fk[n] = k;
+        n++;
+      }
+    }
+  }
+  buf.n = n;
+  return n;
+}
+// ==CORE-END==
+
+(function () {
+  'use strict';
+  const BG = '#07080c', GOLD = '#f2b84b';
+  const CFG = {
+    lineWidth: 1.8,                 // CSS px (multiplied by DPR via the canvas transform)
+    fillThick: 'rgba(242,184,75,0.085)',
+    fillThin:  'rgba(150,92,26,0.11)',
+    strokeAlpha: 0.84, breathe: 0.05,
+    gridColors: ['#78b4dc', '#a08cdc', '#6ed2b4', '#dc8c8c', '#dcc86e'],
+    gridAlpha: 0.55, gridWidth: 1.1,
+    driftPhiAmp: 0.5, driftPhiPeriod: 240,   // seconds
+    driftPsiPeriod: 900, orbitRadius: 0.7, orbitPeriod: 300
+  };
+
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d', { alpha: false });
+  const hud = document.getElementById('hud');
+  const buf = makeBuf();
+  let screen = new Float32Array(0);
+
+  let W = 0, H = 0, dpr = 1;
+  const st = { scale: 50, ox: 0, oy: 0, phi: 0, psi: 0.3, drift: true, paused: false, driftT: 0, grid: false, hud: false };
+  let dirty = true, last = performance.now(), hudTimer = 0, toastUntil = 0, lastHudText = '';
+
+  function defaultScale() { return Math.max(24, Math.min(W, H) / 20); }
+  function resetView() { st.scale = defaultScale(); st.ox = 0; st.oy = 0; st.phi = 0; st.psi = 0.3; st.driftT = 0; dirty = true; }
+
+  function sizeCheck() {
+    const w = window.innerWidth, h = window.innerHeight, d = window.devicePixelRatio || 1;
+    if (w !== W || h !== H || d !== dpr) {
+      const first = (W === 0);
+      W = w; H = h; dpr = d;
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+      if (first) st.scale = defaultScale();
+      dirty = true;
+    }
+  }
+
+  function toast(msg) {
+    hud.textContent = msg; hud.style.opacity = 1; toastUntil = performance.now() + 1600;
+  }
+  function hudText() {
+    const phi = st.phi + (st.drift ? 0 : 0);
+    return 'phase ' + st.phi.toFixed(2) + ' / ' + st.psi.toFixed(2) + '   zoom ' + st.scale.toFixed(0) + ' px/edge   ' +
+      (st.paused ? 'PAUSED' : (st.drift ? 'drift on' : 'drift off')) + '   tiles ' + buf.n + (st.grid ? '   pentagrid on' : '') +
+      '\nspace pause · [ ] phase · + - zoom · D drift · G pentagrid · R reset · H hud · F fullscreen';
+  }
+
+  function render() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+
+    const dT = st.driftT;
+    const phi = st.phi + CFG.driftPhiAmp * Math.sin(TAU * dT / CFG.driftPhiPeriod);
+    const psi = st.psi + TAU * dT / CFG.driftPsiPeriod;
+    const cx0 = st.ox + CFG.orbitRadius * Math.cos(TAU * dT / CFG.orbitPeriod);
+    const cy0 = st.oy + CFG.orbitRadius * Math.sin(TAU * dT / (CFG.orbitPeriod * 1.37));
+    const s = st.scale, R = Math.hypot(W, H) / 2 / s;
+    const n = buildTiles(gammaFor(phi, psi), cx0, cy0, R, buf);
+    if (screen.length < n * 8) screen = new Float32Array(buf.cap * 8);
+    const hw = W / 2, hh = H / 2, v = buf.v;
+    for (let i = 0, e = n * 8; i < e; i += 2) { screen[i] = hw + (v[i] - cx0) * s; screen[i + 1] = hh + (v[i + 1] - cy0) * s; }
+
+    // fills: thin first, thick on top (depth cue)
+    for (let pass = 0; pass < 2; pass++) {
+      const thick = pass === 1 ? 1 : 0;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        if (buf.t[i] !== thick) continue;
+        const o = i * 8;
+        ctx.moveTo(screen[o], screen[o + 1]); ctx.lineTo(screen[o + 2], screen[o + 3]);
+        ctx.lineTo(screen[o + 4], screen[o + 5]); ctx.lineTo(screen[o + 6], screen[o + 7]); ctx.closePath();
+      }
+      ctx.fillStyle = thick ? CFG.fillThick : CFG.fillThin; ctx.fill();
+    }
+    // one stroke call for all edges: shared edges are not double-painted
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const o = i * 8;
+      ctx.moveTo(screen[o], screen[o + 1]); ctx.lineTo(screen[o + 2], screen[o + 3]);
+      ctx.lineTo(screen[o + 4], screen[o + 5]); ctx.lineTo(screen[o + 6], screen[o + 7]); ctx.closePath();
+    }
+    const breathe = st.drift ? CFG.breathe * Math.sin(TAU * dT / 23) : 0;
+    ctx.globalAlpha = CFG.strokeAlpha + breathe;
+    ctx.strokeStyle = GOLD; ctx.lineWidth = CFG.lineWidth; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.stroke(); ctx.globalAlpha = 1;
+
+    if (st.grid) {   // pentagrid lines, drawn as the exact dual "ribbons": line j crosses the two edges parallel to zeta^j
+      ctx.lineWidth = CFG.gridWidth; ctx.globalAlpha = CFG.gridAlpha;
+      for (let f = 0; f < 5; f++) {
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+          const o = i * 8, fj = buf.fj[i], fk = buf.fk[i];
+          if (fj === f) {         // midpoint of V0V1 -> midpoint of V3V2
+            ctx.moveTo((screen[o] + screen[o + 2]) / 2, (screen[o + 1] + screen[o + 3]) / 2);
+            ctx.lineTo((screen[o + 6] + screen[o + 4]) / 2, (screen[o + 7] + screen[o + 5]) / 2);
+          } else if (fk === f) {  // midpoint of V0V3 -> midpoint of V1V2
+            ctx.moveTo((screen[o] + screen[o + 6]) / 2, (screen[o + 1] + screen[o + 7]) / 2);
+            ctx.lineTo((screen[o + 2] + screen[o + 4]) / 2, (screen[o + 3] + screen[o + 5]) / 2);
+          }
+        }
+        ctx.strokeStyle = CFG.gridColors[f]; ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    dirty = false;
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    sizeCheck();
+    if (st.drift && !st.paused) { st.driftT += dt; dirty = true; }
+    if (dirty) render();
+    // HUD / toast bookkeeping (a few times per second; HUD position wanders slowly so text never sits on the same pixels)
+    if (now - hudTimer > 250) {
+      hudTimer = now;
+      if (st.hud) { const t = hudText(); if (t !== lastHudText) { hud.textContent = t; lastHudText = t; } hud.style.opacity = 1; }
+      else if (now > toastUntil) hud.style.opacity = 0;
+      const t = now / 1000;
+      hud.style.transform = 'translate(calc(-50% + ' + (60 * Math.sin(t / 97)).toFixed(1) + 'px),' + (14 * Math.sin(t / 61)).toFixed(1) + 'px)';
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function zoomAt(factor, px, py) {
+    const s0 = st.scale, s1 = Math.max(6, Math.min(400, s0 * factor));
+    if (s1 === s0) return;
+    // keep the tile-plane point under (px,py) fixed
+    st.ox += (px - W / 2) * (1 / s0 - 1 / s1); st.oy += (py - H / 2) * (1 / s0 - 1 / s1);
+    st.scale = s1; dirty = true;
+  }
+
+  window.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key;
+    if (k === ' ') { st.paused = !st.paused; toast(st.paused ? 'paused' : 'motion resumed'); e.preventDefault(); }
+    else if (k === '[') { st.phi -= 0.02; dirty = true; toast('phase ' + st.phi.toFixed(2)); }
+    else if (k === ']') { st.phi += 0.02; dirty = true; toast('phase ' + st.phi.toFixed(2)); }
+    else if (k === '+' || k === '=') { zoomAt(1.1, W / 2, H / 2); toast('zoom ' + st.scale.toFixed(0)); }
+    else if (k === '-' || k === '_') { zoomAt(1 / 1.1, W / 2, H / 2); toast('zoom ' + st.scale.toFixed(0)); }
+    else if (k === 'r' || k === 'R') { resetView(); toast('reset'); }
+    else if (k === 'd' || k === 'D') { st.drift = !st.drift; dirty = true; toast(st.drift ? 'drift on' : 'drift off'); }
+    else if (k === 'g' || k === 'G') { st.grid = !st.grid; dirty = true; toast(st.grid ? 'pentagrid on' : 'pentagrid off'); }
+    else if (k === 'h' || k === 'H') { st.hud = !st.hud; lastHudText = ''; if (!st.hud) hud.style.opacity = 0; }
+    else if (k === 'f' || k === 'F') {
+      try {
+        const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+        if (p && p.catch) p.catch(() => toast('fullscreen blocked here — use the browser or TV fullscreen'));
+      } catch (err) { toast('fullscreen blocked here'); }
+    }
+  });
+  window.addEventListener('wheel', e => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+
+  // drag to pan; cursor hides itself after a short idle (TV friendly)
+  let drag = null, idleTimer = 0;
+  cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => {
+    cv.style.cursor = drag ? 'grabbing' : 'default'; clearTimeout(idleTimer); idleTimer = setTimeout(() => cv.style.cursor = 'none', 2500);
+    if (!drag) return;
+    st.ox -= (e.clientX - drag.x) / st.scale; st.oy -= (e.clientY - drag.y) / st.scale; drag.x = e.clientX; drag.y = e.clientY; dirty = true;
+  });
+  cv.addEventListener('pointerup', () => { drag = null; });
+  window.addEventListener('resize', () => { dirty = true; });
+
+  sizeCheck();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
