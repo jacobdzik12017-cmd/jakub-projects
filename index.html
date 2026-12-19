@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Flower of Life 4D — v2</title>
+<style>
+  html,body{margin:0;height:100%;background:#050508;overflow:hidden;font-family:monospace;}
+  #gpu{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;}
+  #hud{position:absolute;left:12px;top:10px;color:#9ff;font-size:13px;letter-spacing:1px;
+       text-shadow:0 0 6px #0af,0 0 2px #000;pointer-events:none;white-space:pre;z-index:5;}
+  #panel{position:absolute;right:12px;top:10px;z-index:6;background:rgba(5,8,18,.78);
+         border:1px solid #2a4a7a;border-radius:8px;padding:10px 12px;color:#cfe;
+         font-size:12px;line-height:1.8;}
+  #panel b{color:#7df;}
+  input[type=range]{width:170px;}
+  button{background:#123152;color:#bdf;border:1px solid #3a6fa8;border-radius:5px;
+         padding:3px 10px;cursor:pointer;font-family:inherit;font-size:12px;margin:2px;}
+  button:hover{background:#1c4a77;}
+  #err{position:absolute;left:12px;bottom:10px;color:#f88;font-size:12px;max-width:70%;
+       white-space:pre-wrap;z-index:9;pointer-events:none;}
+</style>
+</head>
+<body>
+<canvas id="gpu"></canvas>
+<div id="hud">init...</div>
+<div id="err"></div>
+<div id="panel">
+  <b>Tryb:</b> Orbit / Slice [S]<br>
+  <b>Slice W:</b> <input id="sW" type="range" min="-1.2" max="1.2" step="0.001" value="0"><br>
+  <b>ω1/ω2:</b> <input id="sR" type="range" min="0.5" max="2" step="0.001" value="1"><br>
+  <button id="p1">1.00</button><button id="p2">1.02</button><button id="pS">√2</button><br>
+  <button id="bPng">PNG</button><button id="bRec">REC</button><br>
+  <b>[C]</b> paleta &nbsp; <b>[R]</b> reset<br>
+  <b>Shift+scroll</b> focus
+</div>
+
+<script type="module">
+const canvas = document.getElementById('gpu');
+const hudEl  = document.getElementById('hud');
+const errEl  = document.getElementById('err');
+
+if (!navigator.gpu) {
+  hudEl.textContent = 'navigator.gpu = undefined — WebGPU niedostępny.\nUżyj Chrome/Edge lub włącz flagę w Firefoksie.';
+  throw new Error('WebGPU unavailable');
+}
+
+const adapter = await navigator.gpu.requestAdapter();
+const device  = await adapter.requestDevice();
+device.addEventListener('uncapturederror', e => { errEl.textContent += e.error.message + '\n'; });
+
+const ctx = canvas.getContext('webgpu');
+const presentationFormat = navigator.gpu.getPreferredCanvasFormat();
+ctx.configure({
+  device,
+  format: presentationFormat,
+  alphaMode: 'opaque',
+  usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
+});
+
+// ================= WGSL: wspólny blok =================
+const wgslCommon = `
+struct U {
+  t : vec4f,  // time, mode, sliceW, ratio
+  r : vec4f,  // resX, resY, focus, frame
+  c : vec4f,  // yaw, pitch, dist, palMix
+  p : vec4f,  // palA, palB, dofAmp, pad
+};
+@group(0) @binding(0) var<uniform> u : U;
+
+fn pal(idx: i32, t: f32) -> vec3f {
+  var A = vec3f(0.5); var B = vec3f(0.5);
+  var C = vec3f(1.0,1.0,1.0); var D = vec3f(0.0,0.33,0.67);
+  if (idx == 1) {        // Cyber
+    C = vec3f(1.0,1.0,0.6); D = vec3f(0.15,0.45,0.85);
+  } else if (idx == 2) { // Ice
+    A = vec3f(0.45); B = vec3f(0.45);
+    C = vec3f(0.4,0.6,1.0); D = vec3f(0.5,0.6,0.7);
+  } else if (idx == 3) { // Ember
+    C = vec3f(1.0,0.7,0.4); D = vec3f(0.0,0.15,0.3);
+  } else if (idx == 4) { // Violet
+    A = vec3f(0.45); B = vec3f(0.45);
+    C = vec3f(1.0,0.8,1.2); D = vec3f(0.75,0.5,0.25);
+  } else if (idx == 5) { // Mono
+    B = vec3f(0.4); D = vec3f(0.0,0.1,0.2);
+  }
+  return A + B*cos(6.28318*(C*t + D));
+}
+
+fn rotY(p: vec3f, a: f32) -> vec3f {
+  let c = cos(a); let s = sin(a);
+  return vec3f(c*p.x + s*p.z, p.y, -s*p.x + c*p.z);
+}
+
+fn sdSet(p: vec3f, ang: f32) -> f32 {
+  let q = rotY(p, ang);
+  var d = length(q) - 0.55;
+  let r1 = 0.62;
+  for (var i = 0; i < 6; i = i + 1) {
+    let a = f32(i) * 1.0471975512;
+    let cp = vec3f(q.x - r1*cos(a), q.y, q.z - r1*sin(a));
+    d = min(d, length(cp) - 0.38);
+  }
+  return d;
+}
+
+fn map(p: vec3f) -> f32 {
+  let w  = u.t.w;
+  let a1 =  u.t.x * 0.9;
+  let a2 = -u.t.x * 0.9 * w;
+  let b1 = length(p) - 1.06;
+  if (b1 > 0.02) { return b1; }              // wczesny out poza kula otaczajaca
+  var d = min(sdSet(p, a1), sdSet(p, a2));
+  if (u.t.y > 0.5) { d = max(d, abs(p.x - u.t.z) - 0.0045); }
+  return d;
+}
+
+fn calcN(p: vec3f) -> vec3f {
+  let e = 0.0012;
+  let k = vec2f(1.0, -1.0);
+  return normalize(
+    k.xyy * map(p + k.xyy*e) +
+    k.yyx * map(p + k.yyx*e) +
+    k.yxy * map(p + k.yxy*e) +
+    k.xxx * map(p + k.xxx*e));
+}
+
+fn calcAO(p: vec3f, n: vec3f) -> f32 {
+  var occ = 0.0; var sca = 1.0;
+  for (var i = 0; i < 3; i = i + 1) {
+    let h = 0.02 + 0.11 * f32(i);
+    occ += (h - map(p + n*h)) * sca;
+    sca *= 0.75;
+  }
+  return clamp(1.0 - 2.2*occ, 0.0, 1.0);
+}
+
+fn aces(x: vec3f) -> vec3f {
+  return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), vec3f(0.0), vec3f(1.0));
+}
+`;
+
+const wgslVS = `
+@vertex fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
+  var p = array<vec2f,6>(vec2f(-1.0,-1.0), vec2f(3.0,-1.0), vec2f(-1.0,3.0),
+                         vec2f(-1.0,-1.0), vec2f(3.0,-1.0), vec2f(3.0,3.0));
+  return vec4f(p[vi], 0.0, 1.0);
+}
+`;
+
+const wgslScene = wgslCommon + `
+@fragment fn fs_scene(@builtin(position) fc: vec4f) -> @location(0) vec4f {
+  let res  = u.r.xy;
+  let mode = u.t.y;
+  let ndc  = (2.0*fc.xy - res) / res.y;
+
+  var ro: vec3f; var rd: vec3f;
+  if (mode < 0.5) {
+    let cp = cos(u.c.y); let sp = sin(u.c.y);
+    let cy = cos(u.c.x); let sy = sin(u.c.x);
+    ro = u.c.z * vec3f(cp*sy, sp, cp*cy);
+    let ww = normalize(-ro);
+    let uu = normalize(cross(vec3f(0.0,1.0,0.0), ww));
+    let vv = cross(ww, uu);
+    rd = normalize(uu*ndc.x*0.9 + vv*ndc.y*0.9 + ww);
+  } else {
+    ro = vec3f(0.0, 0.0, 6.0);
+    rd = normalize(vec3f(ndc.x, ndc.y, -1.6));
+  }
+
+  var t = 0.02;
+  var hit = false;
+  var glow = 0.0;
+  var pos = ro;
+  for (var i = 0; i < 140; i = i + 1) {
+    pos = ro + rd*t;
+    let d = map(pos);
+    glow += exp(-7.0*abs(d)) * 0.015;
+    if (d < 0.0012) { hit = true; break; }
+    t += d * 0.72;
+    if (t > 30.0) { break; }
+  }
+
+  var col = vec3f(0.0);
+  if (hit) {
+    let n   = calcN(pos);
+    let ao  = calcAO(pos, n);
+    let lig = normalize(vec3f(0.6, 0.7, -0.5));
+    let dif = clamp(dot(n, lig)*0.6 + 0.4, 0.0, 1.0);
+    let fre = pow(clamp(1.0 + dot(n, rd), 0.0, 1.0), 3.0);
+    let tt  = fract(0.16*length(pos) + 0.05*atan2(pos.z, pos.x) + 0.03*u.t.x);
+    let tc  = mix(pal(i32(u.p.x), tt), pal(i32(u.p.y), tt), u.c.w);
+    col = tc * (dif*ao*0.9 + 0.12) + fre * tc * 1.4;
+  } else {
+    let tt = 0.5 + 0.25*sin(u.t.x*0.2);
+    col = mix(pal(i32(u.p.x), tt), pal(i32(u.p.y), tt), u.c.w) * (glow*1.6) + vec3f(0.015);
+  }
+  return vec4f(col, t);   // glebia w alfie — czyta fs_dof
+}
+`;
+
+const wgslBloomH = wgslCommon + `
+@group(0) @binding(1) var samp: sampler;
+@group(0) @binding(2) var texIn: texture_2d<f32>;
+
+@fragment fn fs_bh(@builtin(position) fc: vec4f) -> @location(0) vec4f {
+  let uv = fc.xy / u.r.xy;
+  var sum = vec3f(0.0); var wsum = 0.0;
+  for (var i = -6; i <= 6; i = i + 1) {
+    let fi = f32(i);
+    let w  = exp(-fi*fi*0.08);
+    let c  = textureSample(texIn, samp, uv + vec2f(fi/u.r.x, 0.0)).rgb;
+    sum  += max(c - vec3f(0.8), vec3f(0.0)) * w;
+    wsum += w;
+  }
+  return vec4f(sum / wsum, 1.0);
+}
+`;
+
+const wgslBloomV = wgslCommon + `
+@group(0) @binding(1) var samp: sampler;
+@group(0) @binding(2) var texIn: texture_2d<f32>;
+
+@fragment fn fs_bv(@builtin(position) fc: vec4f) -> @location(0) vec4f {
+  let uv = fc.xy / u.r.xy;
+  var sum = vec3f(0.0); var wsum = 0.0;
+  for (var i = -6; i <= 6; i = i + 1) {
+    let fi = f32(i);
+    let w  = exp(-fi*fi*0.08);
+    let c  = textureSample(texIn, samp, uv + vec2f(0.0, fi/u.r.y)).rgb;
+    sum  += c * w;
+    wsum += w;
+  }
+  return vec4f(sum / wsum, 1.0);
+}
+`;
+
+const wgslDof = wgslCommon + `
+@group(0) @binding(1) var samp: sampler;
+@group(0) @binding(2) var tScene: texture_2d<f32>;
+@group(0) @binding(3) var tBloom: texture_2d<f32>;
+
+@fragment fn fs_dof(@builtin(position) fc: vec4f) -> @location(0) vec4f {
+  let uv = fc.xy / u.r.xy;
+  let sc = textureSample(tScene, samp, uv);
+  let scene = sc.rgb;
+  let depth = sc.a;
+  let bloom = textureSample(tBloom, samp, uv).rgb;
+
+  // DoF: 10 probek po zlotej spirali; rotacja kreci sie w Orbicie, stala w Slice
+  let rot = select(0.0, u.t.x, u.t.y < 0.5);
+  let coc = clamp(u.p.z * abs(depth - u.r.z) / max(u.r.z, 0.2), 0.0, 0.012);
+  var acc = scene;
+  let golden = 2.39996323;
+  for (var i = 0; i < 10; i = i + 1) {
+    let fi = f32(i) + 0.5;
+    let rr = 1.6 * sqrt(fi / 10.0) * coc;
+    let aa = fi * golden + rot;
+    let off = vec2f(cos(aa), sin(aa)) * rr;
+    acc += textureSample(tScene, samp, uv + off).rgb;
+  }
+  acc = acc / 11.0;
+
+  var col = acc + bloom * 0.85;
+  col = aces(col);
+  col = pow(col, vec3f(1.0/2.2));
+  let vig = 1.0 - 0.25 * dot(uv - 0.5, uv - 0.5) * 2.0;
+  return vec4f(col * vig, 1.0);
+}
+`;
+
+// ================= Pipelines =================
+function fullscreenPipe(fragCode, targets) {
+  const modV = device.createShaderModule({ code: wgslVS });
+  const modF = device.createShaderModule({ code: fragCode });
+  return device.createRenderPipeline({
+    layout: 'auto',
+    vertex: { module: modV, entryPoint: 'vs' },
+    fragment: { module: modF, entryPoint: 'fs_' + targets, targets: [{ format: 'rgba16float' }] },
+    primitive: { topology: 'triangle-list' }
+  });
+}
+function canvasPipe(fragCode) {
+  const modV = device.createShaderModule({ code: wgslVS });
+  const modF = device.createShaderModule({ code: fragCode });
+  return device.createRenderPipeline({
+    layout: 'auto',
+    vertex: { module: modV, entryPoint: 'vs' },
+    fragment: { module: modF, entryPoint: 'fs_dof',
+      targets: [{ format: presentationFormat }] },
+    primitive: { topology: 'triangle-list' }
+  });
+}
+
+const pipeScene  = fullscreenPipe(wgslScene,  'scene');
+const pipeBloomH = fullscreenPipe(wgslBloomH, 'bh');
+const pipeBloomV = fullscreenPipe(wgslBloomV, 'bv');
+const pipeDof    = canvasPipe(wgslDof);
+
+const uniformBuffer = device.createBuffer({
+  size: 64,
+  usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+});
+const uniformData = new Float32Array(16);
+
+const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+// ================= Tekstury / bind groups =================
+let texA, texB, texC, bgScene, bgBh, bgBv, bgDof, W = 0, H = 0;
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
+  const h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+  if (w === W && h === H) return;
+  W = w; H = h;
+  canvas.width = w; canvas.height = h;
+  comp.width = w; comp.height = h;
+
+  const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+  texA?.destroy?.(); texB?.destroy?.(); texC?.destroy?.();
+  texA = device.createTexture({ size: [w,h], format: 'rgba16float', usage });
+  texB = device.createTexture({ size: [w,h], format: 'rgba16float', usage });
+  texC = device.createTexture({ size: [w,h], format: 'rgba16float', usage });
+
+  bgScene = device.createBindGroup({ layout: pipeScene.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: uniformBuffer } }] });
+  bgBh = device.createBindGroup({ layout: pipeBloomH.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: uniformBuffer } },
+              { binding: 1, resource: sampler },
+              { binding: 2, resource: texA.createView() }] });
+  bgBv = device.createBindGroup({ layout: pipeBloomV.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: uniformBuffer } },
+              { binding: 1, resource: sampler },
+              { binding: 2, resource: texB.createView() }] });
+  bgDof = device.createBindGroup({ layout: pipeDof.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: uniformBuffer } },
+              { binding: 1, resource: sampler },
+              { binding: 2, resource: texA.createView() },
+              { binding: 3, resource: texC.createView() }] });
+}
+
+// ================= Stan =================
+const PAL_NAMES = ['Flow','Cyber','Ice','Ember','Violet','Mono'];
+const S = {
+  mode: 0,
+  sliceW: 0,
+  ratio: 1.0, ratioTarget: 1.0,
+  yaw: 0.6, pitch: 0.35, dist: 6.0,
+  focus: 6.0, focusTarget: 6.0, focusSaved: 6.0,
+  palA: 1, palB: 4, palMix: 1.0,
+  dofAmp: 0.012,
+  frame: 0
+};
+
+// ================= Wejście =================
+const keys = {};
+addEventListener('keydown', e => {
+  if (e.repeat) return;
+  keys[e.key.toLowerCase()] = true;
+  if (e.key === 's' || e.key === 'S') {
+    if (S.mode === 0) {
+      S.mode = 1; S.focusSaved = S.focusTarget; S.focusTarget = 6.0;
+    } else {
+      S.mode = 0; S.focusTarget = S.focusSaved;   // przywracamy focus sprzed przekroju
+    }
+  }
+  if (e.key === 'c' || e.key === 'C') {
+    S.palA = S.palB; S.palB = (S.palB + 1) % PAL_NAMES.length; S.palMix = 0.0;
+  }
+  if (e.key === 'r' || e.key === 'R') {
+    S.yaw = 0.6; S.pitch = 0.35; S.dist = 6.0;
+    S.sliceW = 0; sW.value = 0;
+    S.focusTarget = 6.0;
+  }
+});
+addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+let dragging = false, lx = 0, ly = 0;
+canvas.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; });
+addEventListener('pointerup',   () => { dragging = false; });
+addEventListener('pointermove', e => {
+  if (!dragging || S.mode !== 0) return;
+  S.yaw   += (e.clientX - lx) * 0.005;
+  S.pitch += (e.clientY - ly) * 0.005;
+  S.pitch  = Math.max(-1.45, Math.min(1.45, S.pitch));
+  lx = e.clientX; ly = e.clientY;
+});
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (S.mode !== 0) return;                      // w Slice scroll nie rusza focusu
+  if (e.shiftKey) {
+    S.focusTarget = Math.max(0.5, Math.min(12.0, S.focusTarget + e.deltaY * 0.004));
+  } else {
+    S.dist = Math.max(2.2, Math.min(14.0, S.dist + e.deltaY * 0.004));
+  }
+}, { passive: false });
+
+// Panel
+const sW = document.getElementById('sW');
+const sR = document.getElementById('sR');
+sW.addEventListener('input', () => { S.sliceW = parseFloat(sW.value); });
+sR.addEventListener('input', () => { S.ratioTarget = parseFloat(sR.value); });
+document.getElementById('p1').onclick = () => { S.ratioTarget = 1.0;    sR.value = 1.0; };
+document.getElementById('p2').onclick = () => { S.ratioTarget = 1.02;   sR.value = 1.02; };
+document.getElementById('pS').onclick = () => { S.ratioTarget = Math.SQRT2; sR.value = Math.SQRT2; };
+
+// ================= Kompozytowy canvas (eksport) =================
+const comp = document.createElement('canvas');
+const compCtx = comp.getContext('2d');
+let recorder = null, recChunks = [], recOn = false;
+
+document.getElementById('bRec').onclick = () => {
+  if (!recorder) {
+    const stream = comp.captureStream(30);
+    recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9', videoBitsPerSecond: 8000000 });
+    recorder.ondataavailable = e => { if (e.data.size) recChunks.push(e.data); };
+    recorder.onstop = () => {
+      const blob = new Blob(recChunks, { type: 'video/webm' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'flower_of_life_v2.webm';
+      a.click();
+      recOn = false;
+      document.getElementById('bRec').textContent = 'REC';
+    };
+  }
+  if (!recOn) { recChunks = []; recorder.start(); recOn = true; document.getElementById('bRec').textContent = 'STOP'; }
+  else { recorder.stop(); }
+};
+
+function drawHud(c2) {
+  const rec = recOn && (Math.floor(S.frame / 20) % 2 === 0);
+  const line =
+    'FPS: ' + hudFps.toFixed(0) +
+    ' | Mode: ' + (S.mode === 0 ? 'Orbit' : 'Slice') +
+    ' | W: ' + S.sliceW.toFixed(2) +
+    ' | w1/w2: ' + S.ratio.toFixed(3) +
+    ' | Focus: ' + S.focus.toFixed(2) +
+    ' | Pal: ' + PAL_NAMES[S.palB];
+  c2.font = Math.round(H * 0.022) + 'px monospace';
+  c2.fillStyle = '#9ff';
+  c2.shadowColor = '#0af'; c2.shadowBlur = 6;
+  c2.fillText(line, Math.round(W * 0.01), Math.round(H * 0.03));
+  if (rec) {
+    c2.fillStyle = '#f33';
+    c2.beginPath();
+    c2.arc(W * 0.01 + c2.measureText(line).width + 16, H * 0.03 - 5, 5, 0, 6.283);
+    c2.fill();
+  }
+}
+
+// ================= PNG =================
+let pngRequest = false;
+document.getElementById('bPng').onclick = () => { pngRequest = true; };
+
+async function exportPng(canvasTex) {
+  const bytesPerRow = Math.ceil((W * 4) / 256) * 256;
+  const staging = device.createTexture({
+    size: [W, H],
+    format: presentationFormat,
+    usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC
+  });
+  const readBuf = device.createBuffer({ size: bytesPerRow * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const enc = device.createCommandEncoder();
+  enc.copyTextureToTexture({ texture: canvasTex }, { texture: staging }, [W, H, 1]);
+  enc.copyTextureToBuffer({ texture: staging },
+    { buffer: readBuf, bytesPerRow, rowsPerImage: H }, [W, H, 1]);
+  device.queue.submit([enc.finish()]);
+  await device.queue.onSubmittedWorkDone();
+  await readBuf.mapAsync(GPUMapMode.READ);
+  const raw = new Uint8Array(readBuf.getMappedRange());
+  const img = compCtx.createImageData(W, H);
+  const isBgra = presentationFormat === 'bgra8unorm';
+  for (let y = 0; y < H; y++) {
+    const src = (H - 1 - y) * bytesPerRow;       // flip Y przy kopiowaniu tekstury
+    const dst = y * W * 4;
+    for (let x = 0; x < W; x++) {
+      const si = src + x * 4, di = dst + x * 4;
+      if (isBgra) {
+        img.data[di] = raw[si + 2]; img.data[di + 1] = raw[si + 1];
+        img.data[di + 2] = raw[si]; img.data[di + 3] = 255;
+      } else {
+        img.data[di] = raw[si]; img.data[di + 1] = raw[si + 1];
+        img.data[di + 2] = raw[si + 2]; img.data[di + 3] = 255;
+      }
+    }
+  }
+  readBuf.unmap(); readBuf.destroy(); staging.destroy();
+  compCtx.putImageData(img, 0, 0);
+  drawHud(compCtx);
+  comp.toBlob(b => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = 'flower_of_life_v2.png';
+    a.click();
+  }, 'image/png');
+}
+
+// ================= Pętla =================
+new ResizeObserver(resize).observe(canvas);
+resize();
+
+let last = performance.now(), hudFps = 0, fpsAcc = 0, fpsN = 0, fpsT = 0;
+
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.1);
+  last = now;
+
+  // skanowanie W klawiszami A/D / strzalkami
+  let dW = 0;
+  if (keys['a'] || keys['arrowleft'])  dW -= 1;
+  if (keys['d'] || keys['arrowright']) dW += 1;
+  if (dW !== 0) {
+    S.sliceW = Math.max(-1.2, Math.min(1.2, S.sliceW + dW * dt * 0.6));
+    sW.value = S.sliceW;
+  }
+
+  // wykladnicze wygladzanie
+  const kF = 1 - Math.exp(-dt * 8);
+  if (S.mode === 1) S.focusTarget = 6.0;
+  S.focus += (S.focusTarget - S.focus) * kF;
+  S.ratio += (S.ratioTarget - S.ratio) * (1 - Math.exp(-dt * 4));
+  S.palMix += (1.0 - S.palMix) * (1 - Math.exp(-dt * 4));
+  S.frame++;
+
+  // HUD DOM
+  fpsN++; fpsT += dt;
+  if (fpsT >= 0.5) { hudFps = fpsN / fpsT; fpsN = 0; fpsT = 0; }
+  hudEl.textContent =
+    'FPS: ' + hudFps.toFixed(0) +
+    ' | Mode: ' + (S.mode === 0 ? 'Orbit' : 'Slice') +
+    ' | W: ' + S.sliceW.toFixed(2) +
+    ' | w1/w2: ' + S.ratio.toFixed(3) +
+    ' | Focus: ' + S.focus.toFixed(2) +
+    ' | Pal: ' + PAL_NAMES[S.palB];
+
+  // uniformy: 16 floatow = 64 B, 1:1 ze struktura U w WGSL
+  uniformData[0]  = performance.now() / 1000;   // u.t.x time
+  uniformData[1]  = S.mode;                     // u.t.y mode
+  uniformData[2]  = S.sliceW;                   // u.t.z sliceW
+  uniformData[3]  = S.ratio;                    // u.t.w ratio
+  uniformData[4]  = W;                          // u.r.x resX
+  uniformData[5]  = H;                          // u.r.y resY
+  uniformData[6]  = S.focus;                    // u.r.z focus
+  uniformData[7]  = S.frame;                    // u.r.w frame
+  uniformData[8]  = (S.mode === 0) ? S.yaw   : 0.0;   // u.c.x yaw
+  uniformData[9]  = (S.mode === 0) ? S.pitch : 0.0;   // u.c.y pitch
+  uniformData[10] = (S.mode === 0) ? S.dist  : 6.0;   // u.c.z dist
+  uniformData[11] = S.palMix;                   // u.c.w palMix
+  uniformData[12] = S.palA;                     // u.p.x palA
+  uniformData[13] = S.palB;                     // u.p.y palB
+  uniformData[14] = S.dofAmp;                   // u.p.z dofAmp
+  uniformData[15] = 0.0;                        // pad
+  device.queue.writeBuffer(uniformBuffer, 0, uniformData);
+
+  const canvasTex = ctx.getCurrentTexture();
+  const enc = device.createCommandEncoder();
+
+  const pass = (pipe, bg, target) => {
+    const p = enc.beginRenderPass({ colorAttachments: [{
+      view: target, loadOp: 'clear', storeOp: 'store',
+      clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+    p.setPipeline(pipe); p.setBindGroup(0, bg); p.draw(6); p.end();
+  };
+
+  pass(pipeScene,  bgScene, texA.createView());
+  pass(pipeBloomH, bgBh,    texB.createView());
+  pass(pipeBloomV, bgBv,    texC.createView());
+
+  const pd = enc.beginRenderPass({ colorAttachments: [{
+    view: canvasTex, loadOp: 'clear', storeOp: 'store',
+    clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+  pd.setPipeline(pipeDof); pd.setBindGroup(0, bgDof); pd.draw(6); pd.end();
+
+  if (pngRequest) {
+    pngRequest = false;
+    const staging = device.createTexture({
+      size: [W, H], format: presentationFormat,
+      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC });
+    enc.copyTextureToTexture({ texture: canvasTex }, { texture: staging }, [W, H, 1]);
+    exportAfterSubmit(staging);
+  }
+
+  device.queue.submit([enc.finish()]);
+
+  // kompozyt do WebM: kopiujemy swieza klatke w tym samym rAF
+  if (recOn) {
+    compCtx.drawImage(canvas, 0, 0);
+    drawHud(compCtx);
+  }
+
+  requestAnimationFrame(frame);
+}
+
+async function exportAfterSubmit(staging) {
+  await device.queue.onSubmittedWorkDone();
+  const bytesPerRow = Math.ceil((W * 4) / 256) * 256;
+  const readBuf = device.createBuffer({ size: bytesPerRow * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const enc = device.createCommandEncoder();
+  enc.copyTextureToBuffer({ texture: staging },
+    { buffer: readBuf, bytesPerRow, rowsPerImage: H }, [W, H, 1]);
+  device.queue.submit([enc.finish()]);
+  await readBuf.mapAsync(GPUMapMode.READ);
+  const raw = new Uint8Array(readBuf.getMappedRange());
+  const img = compCtx.createImageData(W, H);
+  const isBgra = presentationFormat === 'bgra8unorm';
+  for (let y = 0; y < H; y++) {
+    const src = (H - 1 - y) * bytesPerRow;
+    const dst = y * W * 4;
+    for (let x = 0; x < W; x++) {
+      const si = src + x * 4, di = dst + x * 4;
+      if (isBgra) {
+        img.data[di] = raw[si + 2]; img.data[di + 1] = raw[si + 1];
+        img.data[di + 2] = raw[si]; img.data[di + 3] = 255;
+      } else {
+        img.data[di] = raw[si]; img.data[di + 1] = raw[si + 1];
+        img.data[di + 2] = raw[si + 2]; img.data[di + 3] = 255;
+      }
+    }
+  }
+  readBuf.unmap(); readBuf.destroy(); staging.destroy();
+  compCtx.putImageData(img, 0, 0);
+  drawHud(compCtx);
+  comp.toBlob(b => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = 'flower_of_life_v2.png';
+    a.click();
+  }, 'image/png');
+}
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

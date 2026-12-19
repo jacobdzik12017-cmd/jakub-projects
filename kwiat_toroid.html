@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Energia — Bird of Hermes</title>
+<style>
+  html,body{margin:0;height:100%;background:#05060a;overflow:hidden;touch-action:none}
+  canvas{display:block;width:100vw;height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W,H;
+function resize(){const d=devicePixelRatio||1;W=cv.width=innerWidth*d;H=cv.height=innerHeight*d;cv.style.width=innerWidth+'px';cv.style.height=innerHeight+'px';}
+resize();addEventListener('resize',resize);
+
+let t=0,E=25,holding=false;
+function press(e){e.preventDefault();holding=true;}
+addEventListener('pointerdown',press);
+addEventListener('pointerup',()=>holding=false);
+addEventListener('pointercancel',()=>holding=false);
+addEventListener('touchstart',press,{passive:false});
+addEventListener('touchend',()=>holding=false);
+
+const P2=Math.PI*2;
+
+function hexPath(x,y,r,rot){ctx.beginPath();for(let i=0;i<6;i++){const a=rot+i*P2/6;const px=x+r*Math.cos(a),py=y+r*Math.sin(a);if(i)ctx.lineTo(px,py);else ctx.moveTo(px,py);}ctx.closePath();}
+function diamond(x,y,a,b,rot){ctx.save();ctx.translate(x,y);ctx.rotate(rot);ctx.beginPath();ctx.moveTo(0,-a);ctx.lineTo(b,0);ctx.lineTo(0,a);ctx.lineTo(-b,0);ctx.closePath();ctx.restore();}
+
+function flower(x,y,R,dir,glow){
+  ctx.save();ctx.translate(x,y);
+  const rot=t*0.4*dir;
+  ctx.strokeStyle='rgba(255,230,120,'+(0.7*glow)+')';ctx.lineWidth=3;
+  ctx.beginPath();ctx.arc(0,0,R,0,P2);ctx.stroke();
+  for(let i=0;i<6;i++){const a=rot+i*P2/6;
+    ctx.save();ctx.rotate(a);ctx.translate(R*0.55,0);
+    ctx.beginPath();ctx.ellipse(0,0,R*0.5,R*0.17,0,0,P2);
+    ctx.fillStyle='rgba(240,210,90,'+(0.30*glow)+')';ctx.fill();
+    ctx.strokeStyle='rgba(255,235,140,'+(0.8*glow)+')';ctx.lineWidth=2;ctx.stroke();
+    ctx.restore();}
+  const g=ctx.createRadialGradient(0,0,0,0,0,R*0.5);
+  g.addColorStop(0,'rgba(255,250,220,'+(0.9*glow)+')');g.addColorStop(1,'rgba(255,200,80,0)');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,R*0.5,0,P2);ctx.fill();
+  ctx.restore();
+}
+
+function braid(x0,x1,cy,A,dir,basePhase){
+  for(let j=0;j<3;j++){
+    const ph=basePhase+j*P2/3;
+    ctx.beginPath();
+    for(let s=0;s<=60;s++){
+      const p=s/60;const x=x0+(x1-x0)*p;
+      const y=cy+A*Math.sin(p*P2*2+ph+t*1.5*dir);
+      if(s)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+    }
+    const al=0.35+0.4*(0.5+0.5*Math.sin(ph+t*2*dir));
+    ctx.strokeStyle='rgba(120,170,255,'+al+')';ctx.lineWidth=2.2;ctx.stroke();
+  }
+}
+
+function plume(cx,cy,E){
+  for(const s of [-1,1]){
+    for(let i=0;i<8;i++){
+      const p=((t*0.55+i/8)%1);
+      const y=cy - s*p*H*0.35;
+      const x=cx + 18*Math.sin(p*6+s)*s;
+      const al=(1-p)*0.8*E/100;
+      ctx.fillStyle='rgba(255,120,190,'+al+')';
+      ctx.beginPath();ctx.arc(x,y,2+6*E/100,0,P2);ctx.fill();
+    }
+  }
+}
+
+function draw(){
+  t+=0.016;
+  if(holding)E=Math.min(100,E+1.2);else E=Math.max(0,E-0.25);
+  let ov=false;
+  if(E>75){ov=true;E=Math.max(60,E-0.9);}
+  ctx.clearRect(0,0,W,H);
+  const bg=ctx.createRadialGradient(W/2,H/2,0,W/2,H/2,Math.max(W,H)*0.7);
+  bg.addColorStop(0,'rgba(20,24,40,0.9)');bg.addColorStop(1,'#05060a');
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+
+  const cy=H*0.55, lx=W*0.18, rx=W*0.82, cx=W*0.5;
+  const R=Math.min(W,H)*0.11;
+  const pulse=0.6+0.4*Math.sin(t*4);
+
+  // --- GREEN FUEL INTAKE (z krawedzi ekranu, mocniej przy niskiej energii) ---
+  const intake=(1-E/100)*0.8+0.2;
+  for(const s of [-1,1]){
+    const xEdge=s<0?0:W;
+    const xFlower=s<0?lx-R*0.9:rx+R*0.9;
+    ctx.setLineDash([10,8]);
+    ctx.lineDashOffset=s<0?-t*90:t*90;
+    ctx.strokeStyle='rgba(80,255,140,'+(0.45*intake)+')';ctx.lineWidth=2;
+    for(let k=-2;k<=2;k++){
+      const yy=cy+k*14;
+      ctx.beginPath();ctx.moveTo(xEdge,yy);ctx.lineTo(xFlower,yy);ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    // strzalki poboru
+    const dirIn=-s;
+    const bx=s<0?26:W-26;
+    for(let k=-1;k<=1;k++){
+      const yy=cy+k*26;
+      for(let m=0;m<3;m++){
+        const xx=bx+m*16*dirIn;
+        ctx.strokeStyle='rgba(90,255,150,'+((0.9-m*0.25)*intake)+')';
+        ctx.lineWidth=3;
+        ctx.beginPath();
+        ctx.moveTo(xx-8*dirIn,yy-12);
+        ctx.lineTo(xx,yy);
+        ctx.lineTo(xx-8*dirIn,yy+12);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // --- pole miedzykwiatowe ---
+  ctx.setLineDash([12,10]);ctx.lineDashOffset=-t*60;
+  for(let k=1;k<=4;k++){
+    const off=k*26;
+    ctx.strokeStyle='rgba(150,190,255,'+(0.5-(k-1)*0.09)+')';ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.moveTo(lx+R*0.5,cy);ctx.quadraticCurveTo(cx,cy-off*2.2,rx-R*0.5,cy);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(lx+R*0.5,cy);ctx.quadraticCurveTo(cx,cy+off*2.2,rx-R*0.5,cy);ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // --- warkocze ---
+  braid(lx+R*0.8,cx-30,cy,R*0.55,1,0);
+  braid(rx-R*0.8,cx+30,cy,R*0.55,-1,Math.PI/2);
+
+  // --- czerwona os ---
+  ctx.strokeStyle='rgba(255,70,60,'+(0.55+0.35*pulse)+')';ctx.lineWidth=4+2*pulse;
+  ctx.beginPath();ctx.moveTo(lx,cy);ctx.lineTo(rx,cy);ctx.stroke();
+
+  // --- kwiaty ---
+  flower(lx,cy,R,1,1);
+  flower(rx,cy,R,-1,1);
+
+  // --- toroid ---
+  for(let i=1;i<=4;i++){
+    ctx.setLineDash([16,12]);ctx.lineDashOffset=-t*(80+i*20);
+    const rx2=20+i*16, ry2=R*1.4+i*12;
+    ctx.strokeStyle='rgba(140,200,255,'+((0.15+0.25*E/100)*(1-i*0.13))+')';
+    ctx.lineWidth=2;
+    ctx.beginPath();ctx.ellipse(cx,cy,rx2,ry2,0,0,P2);ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // --- plume output gora/dol ---
+  plume(cx,cy,E);
+
+  // --- symbol centralny: hexagony + gwiazda ---
+  const Rh=Math.min(W,H)*0.09;
+  const rotS=t*(0.4+E*0.05);
+  const rotH=-t*(0.2+E*0.02);
+  const bright=ov?1:(0.55+0.3*pulse);
+  ctx.lineWidth=2.5;
+  hexPath(cx-Rh*1.05,cy,Rh,rotH);
+  ctx.strokeStyle='rgba(190,200,220,'+(0.8*bright)+')';ctx.stroke();
+  hexPath(cx+Rh*1.05,cy,Rh,rotH);ctx.stroke();
+  if(ov){
+    hexPath(cx-Rh*1.05,cy,Rh*0.6,-rotH*1.5);
+    ctx.strokeStyle='rgba(160,255,220,0.9)';ctx.stroke();
+    hexPath(cx+Rh*1.05,cy,Rh*0.6,-rotH*1.5);ctx.stroke();
+  }
+  const arms=[[0,-Rh*0.9,Rh*1.05,Rh*0.35],[0,Rh*0.9,Rh*1.05,Rh*0.35],[-Rh*0.8,0,Rh*0.7,Rh*0.3],[Rh*0.8,0,Rh*0.7,Rh*0.3]];
+  for(const a of arms){
+    diamond(cx+a[0],cy+a[1],a[2],a[3],rotS);
+    ctx.fillStyle='rgba(200,210,235,'+(0.18*bright)+')';ctx.fill();
+    ctx.strokeStyle='rgba(220,228,250,'+(0.9*bright)+')';ctx.lineWidth=2;ctx.stroke();
+  }
+  const g2=ctx.createRadialGradient(cx,cy,0,cx,cy,Rh*(1+E/100));
+  g2.addColorStop(0,'rgba(255,240,200,'+(0.25+E/250)+')');g2.addColorStop(1,'rgba(255,220,150,0)');
+  ctx.fillStyle=g2;ctx.beginPath();ctx.arc(cx,cy,Rh*1.6,0,P2);ctx.fill();
+
+  // --- kwiat ze srodka ---
+  const ra=E/100;
+  ctx.save();ctx.translate(cx,cy);ctx.rotate(t*0.6);
+  for(let i=0;i<8;i++){ctx.rotate(P2/8);
+    ctx.beginPath();ctx.ellipse(Rh*0.7,0,Rh*0.65,Rh*0.16,0,0,P2);
+    ctx.fillStyle='rgba(255,235,180,'+(0.16*ra)+')';ctx.fill();
+    ctx.strokeStyle='rgba(255,240,200,'+(0.5*ra)+')';ctx.lineWidth=1.5;ctx.stroke();}
+  ctx.restore();
+
+  //

@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Double cone rotor</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --surface-1: #f5f4ef;
+    --text-primary: #1f1e1d;
+    --text-secondary: #5f5e5a;
+    --text-muted: #888780;
+    --border: rgba(0, 0, 0, 0.12);
+    --border-strong: rgba(0, 0, 0, 0.3);
+    --bg-accent: #E6F1FB;
+    --text-accent: #0C447C;
+    --border-accent: #85B7EB;
+    --fill-accent: #378ADD;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1f1e1d;
+      --surface-1: #2c2c2a;
+      --text-primary: #f1efe8;
+      --text-secondary: #b4b2a9;
+      --text-muted: #888780;
+      --border: rgba(255, 255, 255, 0.14);
+      --border-strong: rgba(255, 255, 255, 0.35);
+      --bg-accent: #0C447C;
+      --text-accent: #B5D4F4;
+      --border-accent: #378ADD;
+      --fill-accent: #378ADD;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--text-primary);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 22px; font-weight: 500; margin: 0 0 12px; }
+  input[type="range"] { accent-color: var(--fill-accent); }
+  button {
+    font: inherit;
+    font-size: 14px;
+    color: var(--text-primary);
+    background: transparent;
+    border: 0.5px solid var(--border-strong);
+    border-radius: 8px;
+    padding: 8px 12px;
+    cursor: pointer;
+  }
+  button:hover { background: var(--surface-1); }
+  button:active { transform: scale(0.98); }
+</style>
+</head>
+<body>
+<main>
+<h1>Double cone rotor</h1>
+<div id="wrap" style="width:100%;height:360px;position:relative;touch-action:pan-y;cursor:grab;"></div>
+<div style="display:grid;grid-template-columns:18px minmax(0,1fr) 84px 36px;gap:8px;padding:0 8px 4px;font-size:11px;color:var(--text-muted);margin-top:8px;">
+  <span>#</span><span>Task</span><span style="text-align:right;">ω₁ / ω₂ rpm</span><span style="text-align:right;">Time</span>
+</div>
+<div id="list" style="display:grid;gap:4px;"></div>
+<div style="display:grid;gap:10px;margin:12px 0;">
+  <div style="display:flex;align-items:center;gap:10px;">
+    <label for="w1" style="font-size:14px;color:var(--text-secondary);width:74px;display:flex;align-items:center;gap:6px;"><span style="width:10px;height:10px;border-radius:50%;background:#7F77DD;display:inline-block;"></span>ω₁ upper</label>
+    <input type="range" id="w1" min="-90" max="90" step="1" value="20" style="flex:1;" />
+    <span id="o1" style="font-size:14px;font-weight:500;min-width:62px;text-align:right;">20 rpm</span>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;">
+    <label for="w2" style="font-size:14px;color:var(--text-secondary);width:74px;display:flex;align-items:center;gap:6px;"><span style="width:10px;height:10px;border-radius:50%;background:#1D9E75;display:inline-block;"></span>ω₂ lower</label>
+    <input type="range" id="w2" min="-90" max="90" step="1" value="-20" style="flex:1;" />
+    <span id="o2" style="font-size:14px;font-weight:500;min-width:62px;text-align:right;">-20 rpm</span>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;">
+    <label for="tilt" style="font-size:14px;color:var(--text-secondary);width:74px;">View tilt</label>
+    <input type="range" id="tilt" min="0" max="80" step="1" value="20" style="flex:1;" />
+    <span id="ot" style="font-size:14px;font-weight:500;min-width:62px;text-align:right;">20°</span>
+  </div>
+</div>
+<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+  <button id="bAuto">Pause sequence</button>
+  <button id="bRestart">Restart</button>
+</div>
+<p style="font-size:12px;color:var(--text-secondary);margin:10px 0 0;">The sequence loops on its own and the sliders follow it. Move a slider to take over, or tap a task to jump to it. Drag the view sideways to orbit. Positive speed turns counterclockwise seen from above.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+  var wrap=document.getElementById('wrap');
+  if(!window.THREE){wrap.textContent='The 3D library could not load. Connect to the internet and reload this page.';return;}
+  var renderer;
+  try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});}
+  catch(e){wrap.textContent='3D view is not available on this device.';return;}
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+  wrap.appendChild(renderer.domElement);
+  renderer.domElement.style.display='block';
+  var scene=new THREE.Scene();
+  var camera=new THREE.PerspectiveCamera(38,1,0.1,100);
+  var TAU=Math.PI*2;
+  var markMat=new THREE.MeshBasicMaterial({color:0xD85A30});
+
+  function bar(a,b,r,mat){
+    var dir=new THREE.Vector3().subVectors(b,a);
+    var len=dir.length();
+    var m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,6),mat);
+    m.position.copy(a).addScaledVector(dir,0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir.clone().normalize());
+    return m;
+  }
+
+  function body(R,apexY,baseY,N,color,opacity,markAngle){
+    var g=new THREE.Group();
+    var ribMat=new THREE.MeshBasicMaterial({color:color});
+    var apex=new THREE.Vector3(0,apexY,0);
+    for(var i=0;i<N;i++){
+      var t=i/N*TAU;
+      g.add(bar(apex,new THREE.Vector3(R*Math.sin(t),baseY,R*Math.cos(t)),0.016,ribMat));
+    }
+    var rim=new THREE.Mesh(new THREE.TorusGeometry(R,0.02,8,72),ribMat);
+    rim.rotation.x=Math.PI/2;
+    rim.position.y=baseY;
+    g.add(rim);
+    var H=Math.abs(apexY-baseY);
+    var fill=new THREE.Mesh(
+      new THREE.ConeGeometry(R,H,48,1,true),
+      new THREE.MeshBasicMaterial({color:color,transparent:true,opacity:opacity,side:THREE.DoubleSide,depthWrite:false})
+    );
+    fill.position.y=(apexY+baseY)/2;
+    if(apexY<baseY){fill.rotation.x=Math.PI;}
+    g.add(fill);
+    var mk=new THREE.Vector3(R*Math.sin(markAngle),baseY,R*Math.cos(markAngle));
+    g.add(bar(apex,mk,0.04,markMat));
+    var dot=new THREE.Mesh(new THREE.SphereGeometry(0.1,16,12),markMat);
+    dot.position.copy(mk);
+    g.add(dot);
+    return g;
+  }
+
+  var upper=new THREE.Group();
+  upper.add(body(1.9,2.75,0,12,0x7F77DD,0.10,0));
+  upper.add(body(1.3,1.2,0.01,8,0xAFA9EC,0.14,Math.PI/2));
+  var lower=body(1.34,-1.43,-0.01,12,0x1D9E75,0.14,Math.PI);
+  scene.add(upper);
+  scene.add(lower);
+  scene.add(bar(new THREE.Vector3(0,-1.75,0),new THREE.Vector3(0,3.1,0),0.03,new THREE.MeshBasicMaterial({color:0x888780})));
+
+  var yaw=0.6,pitch=20*Math.PI/180,dist=8.8,target=new THREE.Vector3(0,0.7,0);
+  function placeCamera(){
+    camera.position.set(
+      target.x+dist*Math.cos(pitch)*Math.sin(yaw),
+      target.y+dist*Math.sin(pitch),
+      target.z+dist*Math.cos(pitch)*Math.cos(yaw)
+    );
+    camera.lookAt(target);
+  }
+  function resize(){
+    var w=wrap.clientWidth||380,h=wrap.clientHeight||360;
+    renderer.setSize(w,h);
+    camera.aspect=w/h;
+    camera.updateProjectionMatrix();
+    placeCamera();
+  }
+  resize();
+  window.addEventListener('resize',resize);
+
+  var tasks=[
+    {n:'Counter-rotate',a:20,b:-20,d:6},
+    {n:'Same direction',a:20,b:20,d:6},
+    {n:'Upper only',a:20,b:0,d:5},
+    {n:'Lower only',a:0,b:-20,d:5},
+    {n:'Fast and slow',a:45,b:-12,d:6},
+    {n:'Rest',a:0,b:0,d:3}
+  ];
+  var list=document.getElementById('list');
+  var rows=[],bars=[];
+  tasks.forEach(function(t,i){
+    var r=document.createElement('div');
+    r.style.cssText='position:relative;display:grid;grid-template-columns:18px minmax(0,1fr) 84px 36px;gap:8px;align-items:center;padding:6px 8px;border:0.5px solid var(--border);border-radius:8px;font-size:13px;cursor:pointer;overflow:hidden;';
+    r.innerHTML='<span>'+(i+1)+'</span><span>'+t.n+'</span><span style="text-align:right;">'+t.a+' / '+t.b+'</span><span style="text-align:right;">'+t.d+' s</span>';
+    var b=document.createElement('div');
+    b.style.cssText='position:absolute;left:0;bottom:0;height:2px;width:0;background:var(--fill-accent);';
+    r.appendChild(b);
+    r.addEventListener('click',function(){idx=i;tt=0;setActive(i);setAuto(true);});
+    list.appendChild(r);
+    rows.push(r);bars.push(b);
+  });
+
+  var w1=document.getElementById('w1'),w2=document.getElementById('w2'),tl=document.getElementById('tilt');
+  var o1=document.getElementById('o1'),o2=document.getElementById('o2'),ot=document.getElementById('ot');
+  var bAuto=document.getElementById('bAuto'),bRestart=document.getElementById('bRestart');
+  var idx=0,tt=0,auto=true,c1=0,c2=0;
+
+  function setActive(k){
+    rows.forEach(function(r,i){
+      var on=(i===k);
+      r.style.background=on?'var(--bg-accent)':'transparent';
+      r.style.color=on?'var(--text-accent)':'var(--text-secondary)';
+      r.style.fontWeight=on?'500':'400';
+      r.style.borderColor=on?'var(--border-accent)':'var(--border)';
+      bars[i].style.width='0%';
+    });
+  }
+  function setAuto(v){
+    auto=v;
+    bAuto.textContent=v?'Pause sequence':'Resume sequence';
+  }
+  function showReadouts(){
+    o1.textContent=Math.round(+w1.value)+' rpm';
+    o2.textContent=Math.round(+w2.value)+' rpm';
+  }
+  function onSlider(){setAuto(false);showReadouts();}
+  w1.addEventListener('input',onSlider);
+  w2.addEventListener('input',onSlider);
+  tl.addEventListener('input',function(){
+    pitch=(+tl.value)*Math.PI/180;
+    ot.textContent=Math.round(+tl.value)+'°';
+    placeCamera();
+  });
+  bAuto.addEventListener('click',function(){setAuto(!auto);});
+  bRestart.addEventListener('click',function(){idx=0;tt=0;setActive(0);setAuto(true);});
+  setActive(0);
+
+  var dragging=false,lastX=0;
+  var cv=renderer.domElement;
+  cv.addEventListener('pointerdown',function(e){dragging=true;lastX=e.clientX;wrap.style.cursor='grabbing';});
+  window.addEventListener('pointermove',function(e){
+    if(!dragging){return;}
+    yaw-=(e.clientX-lastX)*0.012;
+    lastX=e.clientX;
+    placeCamera();
+  });
+  function endDrag(){dragging=false;wrap.style.cursor='grab';}
+  window.addEventListener('pointerup',endDrag);
+  window.addEventListener('pointercancel',endDrag);
+
+  var last=performance.now();
+  function frame(now){
+    var dt=Math.min((now-last)/1000,0.05);
+    last=now;
+    var t1,t2;
+    if(auto){
+      tt+=dt;
+      if(tt>=tasks[idx].d){idx=(idx+1)%tasks.length;tt=0;setActive(idx);}
+      var T=tasks[idx];
+      t1=T.a;t2=T.b;
+      bars[idx].style.width=(tt/T.d*100)+'%';
+    }else{
+      t1=+w1.value;t2=+w2.value;
+    }
+    var k=1-Math.exp(-dt/0.45);
+    c1+=(t1-c1)*k;
+    c2+=(t2-c2)*k;
+    if(auto){
+      w1.value=Math.round(c1);
+      w2.value=Math.round(c2);
+      showReadouts();
+    }
+    upper.rotation.y+=c1*TAU/60*dt;
+    lower.rotation.y+=c2*TAU/60*dt;
+    renderer.render(scene,camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

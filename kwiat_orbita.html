@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Kwiat — planeta 3D, bieguny wędrujące po sferze</title>
+<style>
+  html,body{margin:0;height:100%;background:#04060f;overflow:hidden;font-family:system-ui,sans-serif}
+  #c{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;top:10px;right:12px;color:#9fe8c8;font-size:13px;letter-spacing:1px;text-shadow:0 0 6px #0af}
+  #hint{position:fixed;bottom:10px;left:12px;color:#3a5a7a;font-size:12px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">ENERGIA 0%</div>
+<div id="hint">przeciągnij — ustaw oś biegunów • dotknij — energia</div>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W,H,CX,CY,R;
+function resize(){W=cv.width=innerWidth*devicePixelRatio;H=cv.height=innerHeight*devicePixelRatio;
+cv.style.width=innerWidth+'px';cv.style.height=innerHeight+'px';CX=W/2;CY=H/2;R=Math.min(W,H)*0.16;}
+addEventListener('resize',resize);resize();
+
+// ---------- stan ----------
+let energy=0.35, holdEnergy=false, t=0;
+// oś dipola w 3D: kierunek bieguna +
+let ax=1, ay=0, az=0.35;
+// precesja: oś tumblesuje wokół dwóch osi jednocześnie
+let prec1=0, prec2=0, precSpeed1=0.15, precSpeed2=0.061;
+let drag=null;
+
+function norm(v){const l=Math.hypot(v[0],v[1],v[2]);return [v[0]/l,v[1]/l,v[2]/l];}
+// obrót wektora wokół osi (Rodrigues)
+function rot(v,axis,a){const [x,y,z]=v,[kx,ky,kz]=axis,c=Math.cos(a),s=Math.sin(a);
+return [x*c+(ky*z-kz*y)*s, y*c+(kz*x-kx*z)*s, z*c+(kx*y-ky*x)*s];}
+
+// ---------- rzut 3D -> 2D (pochylona kamera) ----------
+const tilt=0.55, cosT=Math.cos(tilt), sinT=Math.sin(tilt);
+function proj(p){
+  // lekki obrót sceny wokół Y dla głębi
+  const a=0.35,ca=Math.cos(a),sa=Math.sin(a);
+  let x=p[0]*ca+p[2]*sa, z=-p[0]*sa+p[2]*ca, y=p[1];
+  // pochylenie
+  const y2=y*cosT - z*sinT, z2=y*sinT + z*cosT;
+  const d=3.2; // perspektywa
+  const s=d/(d - z2*0.9);
+  return [CX+x*R*2.6*s, CY-y2*R*2.6*s, z2, s];
+}
+
+// ---------- interakcja ----------
+function pos(e){const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*devicePixelRatio,(e.clientY-r.top)*devicePixelRatio];}
+cv.addEventListener('pointerdown',e=>{holdEnergy=true;drag=pos(e);});
+cv.addEventListener('pointermove',e=>{
+  if(!drag)return;const p=pos(e);
+  const dx=(p[0]-drag[0])/(R*2.6), dy=(p[1]-drag[1])/(R*2.6);
+  drag=p;
+  // obrót osi: poziomy ruch — wokół Y, pionowy — wokół Z ekranu
+  let v=norm([ax,ay,az]);
+  v=norm(rot(v,[0,1,0],dx*1.2));
+  v=norm(rot(v,[0,0,1],-dy*1.2));
+  [ax,ay,az]=v;
+});
+addEventListener('pointerup',()=>{holdEnergy=false;drag=null;});
+
+// ---------- rysowanie ----------
+function line3(p1,p2,col,w){const a=proj(p1),b=proj(p2);
+ctx.strokeStyle=col;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();}
+
+function dipoleLine(axis, angle, tPhase, col, w){
+  // linia pola dipola: parametryczna krzywa od bieguna + do −
+  const [ux,uy,uz]=axis;
+  // dwa wektory prostopadłe do osi
+  let e1 = Math.abs(uz)<0.9 ? norm([uy,-uz,0]) : norm([1,0,0]);
+  const e2 = norm([uy*e1[2]-uz*e1[1], uz*e1[0]-ux*e1[2], ux*e1[1]-uy*e1[0]]);
+  const dir=[Math.cos(angle),Math.sin(angle)];
+  const pts=[];
+  for(let i=0;i<=40;i++){
+    const s=i/40;
+    const th=s*Math.PI;            // kąt biegunowy 0..π
+    const r0=R*1.25*(Math.sin(th)**2); // kształt dipola
+    const x=r0*Math.sin(th)*Math.cos(Math.PI)*0; // r prostopadle do osi
+    // punkt = (sin th) * (cos φ e1 + sin φ e2) ... standardowa linia dipola:
+    const rr=R*1.4*Math.sin(th)*Math.sin(th);
+    const px=rr*Math.sin(th)*(dir[0]*e1[0]+dir[1]*e2[0]);
+    const py=rr*Math.sin(th)*(dir[0]*e1[1]+dir[1]*e2[1]);
+    const pz=rr*Math.sin(th)*(dir[0]*e1[2]+dir[1]*e2[2]);
+    pts.push([px+ux*R*Math.cos(th),py+uy*R*Math.cos(th),pz+uz*R*Math.cos(th)]);
+  }
+  ctx.strokeStyle=col;ctx.lineWidth=w;ctx.beginPath();
+  let started=false;
+  for(const p of pts){const q=proj(p);
+    if(!started){ctx.moveTo(q[0],q[1]);started=true;}else ctx.lineTo(q[0],q[1]);}
+  ctx.stroke();
+}
+
+function drawPlanet(){
+  // świecąca planeta
+  const g=ctx.createRadialGradient(CX,CY-R*0.3,R*0.2,CX,CY,R*1.3);
+  g.addColorStop(0,'#1a3a6a');g.addColorStop(0.55,'#0d1e3e');g.addColorStop(1,'#04060f');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(CX,CY,R*1.05,0,7);ctx.fill();
+  // kontur
+  ctx.strokeStyle='rgba(120,180,255,0.35)';ctx.lineWidth=2;
+  ctx.beginPath();ctx.arc(CX,CY,R,0,7);ctx.stroke();
+  // siatka orbity (równik, obrócony w 3D)
+  ctx.strokeStyle='rgba(120,180,255,0.18)';
+  for(let k=0;k<3;k++){
+    const ringAxis = k===0?[0,1,0]:k===1?[1,0,0]:[0,0,1];
+    ctx.beginPath();
+    for(let i=0;i<=64;i++){const a=i/64*Math.PI*2;
+      const q=proj([Math.cos(a)*R*1.02,0,Math.sin(a)*R*1.02]);
+      if(k===1)0; // ringi narysowane niżej
+      i===0?ctx.moveTo(q[0],q[1]):ctx.lineTo(q[0],q[1]);}
+    ctx.stroke();
+  }
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  // tło gwiazdy
+  ctx.fillStyle='#04060f';ctx.fillRect(0,0,W,H);
+  if(Math.random()<0.3){/* nic */}
+  // gwiazdy
+  ctx.fillStyle='rgba(200,220,255,0.5)';
+  for(let i=0;i<60;i++){const sx=(Math.sin(i*12.9898)*43758.5453)%1, sy=(Math.sin(i*78.233)*12543.123)%1;
+  ctx.fillRect(CX+sx*W*0.9-W*0.45, CY+sy*H*0.9-H*0.45, 2,2);}
+
+  // energia: przytrzymanie podbija
+  if(holdEnergy && !dragMoved) energy=Math.min(1, energy+0.012);
+  else if(!holdEnergy) energy=Math.max(0.3, energy-0.0015);
+
+  // precesja — oś tumblesuje po sferze dwiema prędkościami
+  const sp=0.003*(0.4+energy*2.2);
+  prec1+=sp*0.35; prec2+=sp*0.13;
+  let v=norm([ax,ay,az]);
+  v=norm(rot(v,[0,0,1],precSpeed1*sp*60*0.05));
+  v=norm(rot(v,[0,1,0],precSpeed2*sp*60*0.05));
+  // jeśli użytkownik przeciągnął, oś zostaje tam gdzie ustawił (drag nadpisuje)
+  [ax,ay,az]=v;
+
+  const axis=norm([ax,ay,az]);
+  const plusP =[axis[0]*R*1.35, axis[1]*R*1.35, axis[2]*R*1.35];
+  const minusP=[-plusP[0],-plusP[1],-plusP[2]];
+
+  drawPlanet();
+
+  // linie pola dipola wokół osi (wiele kątów dookoła)
+  const glow=(0.25+energy*0.75);
+  for(let k=0;k<10;k++){
+    const ang=k/10*Math.PI*2 + t*0.02;
+    const fade=0.15+0.5*glow*(0.5+0.5*Math.sin(t*0.05+k));
+    dipoleLine(axis, ang, t, `rgba(110,170,255,${fade.toFixed(3)})`, 1.5);
+  }
+
+  // oś biegunowa (czerwona)
+  const pulse=0.6+0.4*Math.sin(t*0.08)*(0.5+energy);
+  line3(minusP, plusP, `rgba(255,60,60,${(0.5*pulse).toFixed(2)})`, 4);
+
+  // markery biegunów +/−
+  for(const [p,sign,col] of [[plusP,'+','#7dffb0'],[minusP,'−','#ffb066']]){
+    const q=proj(p);
+    ctx.fillStyle=col;ctx.shadowColor=col;ctx.shadowBlur=18;
+    ctx.beginPath();ctx.arc(q[0],q[1],9*q[3],0,7);ctx.fill();ctx.shadowBlur=0;
+    ctx.fillStyle='#04060f';ctx.font=`bold ${Math.round(12*q[3])}px sans-serif`;
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(sign,q[0],q[1]);
+    // mała ścieżka biegunu po orbicie (przeciwnik — tor śladu)
+    ctx.strokeStyle=col+'44';ctx.lineWidth=1;
+    ctx.beginPath();ctx.arc(CX,CY,R*1.35,0,7);ctx.stroke();
+  }
+
+  // toroid: krążące łuki wokół osi (prostopadle do osi biegunów)
+  const e1 = Math.abs(axis[2])<0.9 ? norm([axis[1],-axis[2],0]) : norm([1,0,0]);
+  const e2 = norm([axis[1]*e1[2]-axis[2]*e1[1], axis[2]*e1[0]-axis[0]*e1[2], axis[0]*e1[1]-axis[1]*e1[0]]);
+  for(let k=0;k<7;k++){
+    const ph=k/7*Math.PI*2 + t*(0.02+energy*0.05);
+    ctx.strokeStyle=`rgba(140,220,255,${(0.12+0.35*glow).toFixed(2)})`;ctx.lineWidth=2;
+    ctx.beginPath();let st=false;
+    for(let i=0;i<=48;i++){
+      const a=i/48*Math.PI*2;
+      const rr=R*(1.5+0.25*Math.sin(a*3+t*0.1));
+      const base=[Math.cos(a)*e1[0]+Math.sin(a)*e2[0],Math.cos(a)*e1[1]+Math.sin(a)*e2[1],Math.cos(a)*e1[2]+Math.sin(a)*e2[2]];
+      const off=R*0.28;
+      const p=[axis[0]*off+base[0]*rr, axis[1]*off+base[1]*rr, axis[2]*off+base[2]*rr];
+      const q=proj(p);
+      st?ctx.lineTo(q[0],q[1]):(ctx.moveTo(q[0],q[1]),st=true);
+    }
+    ctx.stroke();
+  }
+
+  // różowe wyjścia wzdłuż osi (w górę i w dół od planety)
+  for(const s of [1,-1]){
+    for(let i=0;i<4;i++){
+      const d=R*(1.9+i*0.5)+((t*40+i*40)%80);
+      const p=[axis[0]*R*1.2*s+ (Math.sin(t*0.1+i)*8), axis[1]*R*1.2*s, axis[2]*R*1.2*s];
+      const q=proj([axis[0]*(R*1.2+d*0.4*s), axis[1]*(R*1.2+d*0.4*s)+Math.sin(t*0.1+i)*10, axis[2]*(R*1.2+d*0.4*s)]);
+      ctx.fillStyle=`rgba(255,120,190,${(0.5-i*0.09)*glow})`;
+      ctx.beginPath();ctx.arc(q[0],q[1],(5-i)*q[3],0,7);ctx.fill();
+    }
+  }
+
+  // gwiazda z hexagonami na środku planety (obraca się zależnie od energii)
+  ctx.save();ctx.translate(CX,CY);ctx.rotate(t*0.004*(0.3+energy*2.5));
+  const stR=R*0.55, stA=0.35+0.45*energy;
+  ctx.strokeStyle=`rgba(200,220,235,${stA})`;ctx.lineWidth=2;
+  for(let k=0;k<2;k++){ // dwa hexagony
+    ctx.save();ctx.rotate(k*Math.PI);ctx.beginPath();
+    for(let i=0;i<=6;i++){const a=i/6*Math.PI*2;
+      const x=Math.cos(a)*stR, y=Math.sin(a)*stR*0.55 - stR*0.5;
+      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);}
+    ctx.stroke();ctx.restore();}
+  // gwiazda z rombów
+  for(let k=0;k<4;k++){ctx.save();ctx.rotate(k*Math.PI/2);
+    ctx.beginPath();ctx.moveTo(0,-stR*1.15);ctx.lineTo(stR*0.32,-stR*0.35);ctx.lineTo(0,stR*0.1);ctx.lineTo(-stR*0.32,-stR*0.35);ctx.closePath();ctx.stroke();ctx.restore();}
+  ctx.restore();
+
+  // HUD
+  document.getElementById('hud').textContent='ENERGIA '+Math.round(energy*100)+'%';
+
+  t++;
+  requestAnimationFrame(draw);
+}
+let dragMoved=false;
+cv.addEventListener('pointermove',()=>{dragMoved=true;setTimeout(()=>dragMoved=false,300);});
+draw();
+</script>
+</body>
+</html>

@@ -1,0 +1,472 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Sześciokąt w filiżance</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap">
+<style>
+:root{
+  /* Układ: filiżanka po lewej, panel sterowania po prawej, porównanie z Saturnem pod spodem. Jeden wygląd, ciemny. */
+  --bg:#15110f;
+  --panel:#1e1815;
+  --line:#3a2f29;
+  --fg:#ece4d6;
+  --muted:#a89c8c;
+  --accent:#d8d27a;
+  --accent-ink:#1a1608;
+  --warn:#e08a5f;
+  --cell:#2a211c;
+  --turb-a:#4a2a1e;
+  --turb-b:#3a2016;
+  --liquid:#0a0a1a;
+  --cup:#e8e5ce;
+  --rim:#a88028;
+  --font-display:'Bricolage Grotesque',system-ui,sans-serif;
+  --font-body:'IBM Plex Sans',system-ui,sans-serif;
+  --font-mono:'IBM Plex Mono',ui-monospace,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:1rem;line-height:1.5;
+  padding-block:28px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1040px;margin:0 auto;display:grid;gap:32px}
+h1{font-family:var(--font-display);font-weight:700;font-size:clamp(2rem,6vw,3.2rem);line-height:1.05;margin:0 0 10px;letter-spacing:-.01em;text-wrap:balance}
+h2{font-family:var(--font-display);font-weight:600;font-size:1.3rem;margin:0 0 10px;text-wrap:balance}
+.lede{color:var(--muted);max-width:62ch;margin:0}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:760px){.stage{grid-template-columns:minmax(0,1fr)}}
+canvas{display:block;width:100%;max-width:100%;aspect-ratio:1}
+#cup{max-width:520px;margin:0 auto;touch-action:none;cursor:grab}
+#cup:active{cursor:grabbing}
+.hint{margin:10px 0 0;text-align:center;color:var(--muted);font-size:.85rem}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px;display:grid;gap:20px;min-width:0}
+.readout{display:flex;gap:16px;align-items:center}
+.m{font-family:var(--font-display);font-size:3.6rem;font-weight:700;line-height:1;color:var(--accent);min-width:1.1ch;text-align:center;font-variant-numeric:tabular-nums}
+.rname{font-family:var(--font-display);font-size:1.35rem;font-weight:600;line-height:1.2}
+.rdesc{color:var(--muted);font-size:.9rem;margin-top:2px}
+.stats{display:flex;gap:6px 18px;flex-wrap:wrap;font-family:var(--font-mono);font-size:.78rem;color:var(--muted)}
+.stats b{color:var(--fg);font-weight:500;font-variant-numeric:tabular-nums}
+.ctl label{display:flex;justify-content:space-between;gap:8px;font-family:var(--font-mono);font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:6px}
+.ctl output{color:var(--fg);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);min-height:28px;margin:0}
+.map-title{font-family:var(--font-mono);font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:6px}
+.strip{position:relative;display:flex;height:34px;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.cell{display:grid;place-items:center;min-width:0;overflow:hidden;background:var(--cell);color:var(--muted);font-family:var(--font-mono);font-size:.72rem;border-right:1px solid var(--bg)}
+.cell.six{background:var(--accent);color:var(--accent-ink);font-weight:500}
+.cell.turb{background:repeating-linear-gradient(135deg,var(--turb-a) 0 6px,var(--turb-b) 6px 12px);color:var(--warn)}
+.mark{position:absolute;top:0;bottom:0;width:2px;background:var(--fg);box-shadow:0 0 0 1px var(--bg);pointer-events:none}
+.map-note{color:var(--muted);font-size:.8rem;margin-top:6px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:10px 12px;color:var(--fg);cursor:pointer;flex:1 1 130px;min-height:44px}
+button:hover{border-color:var(--muted)}
+button.active{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:500}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.compare{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:28px;align-items:center}
+@media(max-width:760px){.compare{grid-template-columns:minmax(0,1fr)}.compare #sat{max-width:300px;margin:0 auto}}
+.cap{color:var(--muted);font-size:.8rem;margin:8px 0 0;text-align:center}
+.tablewrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:480px;font-size:.92rem}
+th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:var(--font-mono);font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:400}
+tbody th{color:var(--fg);text-transform:none;letter-spacing:0;font-family:var(--font-body);font-size:.92rem;font-weight:500;width:26%}
+td.live{color:var(--accent)}
+.fine{color:var(--muted);font-size:.85rem;border-top:1px solid var(--line);padding-top:16px;margin:0;max-width:72ch}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+
+<div class="wrap">
+<header>
+  <h1>Sześciokąt w filiżance</h1>
+  <p class="lede">Schematyczny model: jak liczba boków wirującego wielokąta zależy od obrotu i lepkości cieczy, i jak się to ma do sześciokąta na biegunie Saturna.</p>
+</header>
+
+<main class="stage">
+  <section>
+    <canvas id="cup" role="img" aria-label="Widok z góry na filiżankę z wirem w kształcie wielokąta. Kształt zmienia się razem z suwakami."></canvas>
+    <p class="hint">Przeciągnij kołowo po filiżance, żeby zakręcić.</p>
+  </section>
+
+  <section class="panel" aria-label="Sterowanie">
+    <div class="readout">
+      <div class="m" id="mVal">6</div>
+      <div>
+        <div class="rname" id="rName" aria-live="polite">Sześciokąt</div>
+        <div class="rdesc" id="rDesc">Stabilny wzór.</div>
+      </div>
+    </div>
+    <div class="stats">
+      <span>Ω efektywne <b id="sEs">1,00×</b></span>
+      <span>Ω/ν <b id="sRe">6,7</b> (próg rozpadu 16)</span>
+    </div>
+
+    <div class="ctl">
+      <label for="spin">Prędkość obrotowa Ω <output id="spinOut">1,00×</output></label>
+      <input id="spin" type="range" min="0.2" max="3" step="0.01" value="1">
+    </div>
+    <div class="ctl">
+      <label for="visc">Lepkość ν <output id="viscOut">0,15</output></label>
+      <input id="visc" type="range" min="0.05" max="0.4" step="0.01" value="0.15">
+    </div>
+
+    <div>
+      <div class="map-title">Liczba boków dla tej lepkości</div>
+      <div class="strip" id="strip"><span class="mark" id="mark"></span></div>
+      <div class="map-note">Od Ω = 0,2 (lewo) do 3,0 (prawo). Kreska pokazuje bieżące Ω.</div>
+    </div>
+
+    <div class="row">
+      <button id="stirBtn" type="button">Zakręć łyżeczką</button>
+      <button id="pp" type="button">Pauza</button>
+      <button id="toggleSaturn" type="button" class="active" aria-pressed="true">Porównanie z Saturnem</button>
+    </div>
+  </section>
+</main>
+
+<section class="compare" id="saturn" aria-label="Porównanie z Saturnem">
+  <div>
+    <canvas id="sat" role="img" aria-label="Schemat bieguna północnego Saturna: sześciokątny prąd strumieniowy wokół wiru polarnego."></canvas>
+    <p class="cap">Schemat, nie zdjęcie.</p>
+  </div>
+  <div>
+    <h2>Filiżanka i biegun północny Saturna</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th></th><th>Filiżanka (model)</th><th>Saturn</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Kształt</th><td class="live" id="liveShape">sześciokąt, m = 6</td><td>sześciokąt, m = 6</td></tr>
+          <tr><th scope="row">Wielkość</th><td>kilka centymetrów</td><td>ok. 30 000 km w poprzek</td></tr>
+          <tr><th scope="row">Położenie</th><td>środek powierzchni cieczy</td><td>ok. 78° szerokości północnej</td></tr>
+          <tr><th scope="row">Prąd na krawędzi</th><td>rośnie z obrotem</td><td>ok. 100 m/s, w kierunku wschodnim</td></tr>
+          <tr><th scope="row">Okres obiegu wzoru</th><td>sekundy</td><td>ok. 10 h 39 min</td></tr>
+          <tr><th scope="row">Obserwacje</th><td>doświadczenia laboratoryjne</td><td>od Voyagerów (1980–81) po Cassini (2006–17)</td></tr>
+          <tr><th scope="row">Mechanizm</th><td>niestabilność przy różnicy obrotów</td><td>wciąż badany</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<p class="fine">To model poglądowy. Kształt wynika ze wzoru, a nie z rozwiązania równań ruchu cieczy, więc suwaki pokazują tylko tendencję: więcej obrotu daje więcej boków, a zbyt duży obrót przy małej lepkości niszczy wzór. Wielokąty na wirującej powierzchni cieczy zmierzono w doświadczeniu opisanym przez Janssona i współautorów (Phys. Rev. Lett. 96, 174502, 2006). Podobny kształt na Saturnie nie dowodzi, że działa tam ten sam mechanizm. Wartości dla Saturna są przybliżone.</p>
+</div>
+
+<script>
+(function(){
+'use strict';
+var TAU=Math.PI*2;
+function $(id){return document.getElementById(id)}
+function fmt(x,d){return x.toFixed(d).replace('.',',')}
+
+var cv=$('cup'),ctx=cv.getContext('2d'),sv=$('sat'),sctx=sv.getContext('2d');
+var st={spin:1,visc:0.15,t:0,stir:0,paused:false};
+var R0=0.52;
+var NAMES={2:'Owal',3:'Trójkąt',4:'Czworokąt',5:'Pięciokąt',6:'Sześciokąt',7:'Siedmiokąt',8:'Ośmiokąt'};
+
+function regime(es,v){
+  var raw=2.6+3.6*es-4*v;
+  var m=Math.max(2,Math.min(8,Math.round(raw)));
+  var re=es/v;
+  return {m:m,re:re,turb:re>16};
+}
+
+/* kształt granicy wiru */
+var NB=240,rad=new Float32Array(NB+1);
+function shapeR(th,m,turb,t){
+  var phi=0.3*t,r;
+  if(m===2){
+    r=1+0.24*Math.cos(2*(th-phi));
+  }else{
+    var sec=TAU/m,a=(((th-phi)%sec)+sec)%sec-sec/2;
+    var rp=Math.cos(Math.PI/m)/Math.cos(a);
+    r=0.1*0.95+0.9*rp;
+  }
+  if(turb){
+    r*=1+0.11*Math.sin(th*(m+3)+t*2.1)*Math.cos(th*2-t*1.3)+0.05*Math.sin(th*9-t*3.1);
+  }else{
+    r*=1+0.015*Math.sin(th*m-t*0.8);
+  }
+  return r*R0;
+}
+function buildShape(m,turb,t){
+  for(var i=0;i<=NB;i++)rad[i]=shapeR(i/NB*TAU,m,turb,t);
+}
+function vortexPath(c,s){
+  c.beginPath();
+  for(var i=0;i<=NB;i++){
+    var th=i/NB*TAU,r=rad[i]*s,x=Math.cos(th)*r,y=Math.sin(th)*r;
+    if(i)c.lineTo(x,y);else c.moveTo(x,y);
+  }
+  c.closePath();
+}
+
+/* tracery */
+var NP=90,P=[];
+function spawn(p){p.r=0.08+Math.random()*0.65;p.th=Math.random()*TAU;p.tr=[]}
+for(var i=0;i<NP;i++){var p={};spawn(p);P.push(p)}
+function updateParticles(dt,es,m,turb){
+  var phi=0.3*st.t;
+  for(var i=0;i<P.length;i++){
+    var p=P[i];
+    var d=(p.r-R0)/0.16,jet=Math.exp(-d*d);
+    var w=0.8*es*(0.30+0.9*jet);
+    var dd=(p.r-R0)/0.2,wave=Math.exp(-dd*dd);
+    var vr=0.35*Math.min(es,2.2)*wave*Math.sin(m*(p.th-phi))-0.15*(p.r-0.5);
+    if(turb)vr+=(Math.random()-0.5)*0.5;
+    p.th+=w*dt;
+    p.r+=vr*dt;
+    if(p.r<0.04)p.r=0.04;
+    if(p.r>0.8)p.r=0.8;
+    p.tr.push(Math.cos(p.th)*p.r,Math.sin(p.th)*p.r);
+    if(p.tr.length>36)p.tr.splice(0,2);
+  }
+}
+
+function fit(c){
+  var w=c.clientWidth,d=Math.min(2,window.devicePixelRatio||1),px=Math.round(w*d);
+  if(px>1&&c.width!==px){c.width=px;c.height=px}
+}
+
+function drawCup(rg,es,dt){
+  var S=cv.width/2;
+  if(S<2)return;
+  ctx.setTransform(S,0,0,S,S,S);
+  ctx.clearRect(-1,-1,2,2);
+  ctx.shadowBlur=0;
+
+  /* filiżanka */
+  var g=ctx.createRadialGradient(0,0,0.85,0,0,1);
+  g.addColorStop(0,'#a88028');
+  g.addColorStop(0.45,'#e8e5ce');
+  g.addColorStop(0.55,'#e8e5ce');
+  g.addColorStop(1,'#bdb99f');
+  ctx.fillStyle=g;
+  ctx.beginPath();ctx.arc(0,0,1,0,TAU);ctx.fill();
+  var lg=ctx.createRadialGradient(0,0,0,0,0,0.85);
+  lg.addColorStop(0,'#14142a');
+  lg.addColorStop(1,'#0a0a1a');
+  ctx.fillStyle=lg;
+  ctx.beginPath();ctx.arc(0,0,0.85,0,TAU);ctx.fill();
+
+  /* wir */
+  buildShape(rg.m,rg.turb,st.t);
+  for(var k=0;k<5;k++){
+    vortexPath(ctx,1-k*0.19);
+    ctx.fillStyle='rgba(216,210,122,'+(0.07+0.05*k).toFixed(3)+')';
+    ctx.fill();
+  }
+  /* ramiona spirali */
+  ctx.lineWidth=0.01;
+  ctx.strokeStyle='rgba(216,210,122,0.28)';
+  ctx.lineCap='round';
+  for(var a=0;a<2;a++){
+    ctx.beginPath();
+    for(var j=0;j<=40;j++){
+      var s=0.06+j/40*0.88;
+      var th=a*Math.PI+st.t*0.6-2.4*Math.log(s+0.1);
+      var idx=(((th%TAU)+TAU)%TAU)/TAU*NB;
+      var r=s*rad[idx|0];
+      var x=Math.cos(th)*r,y=Math.sin(th)*r;
+      if(j)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+    }
+    ctx.stroke();
+  }
+  var cg=ctx.createRadialGradient(0,0,0,0,0,0.16);
+  cg.addColorStop(0,'rgba(236,228,150,0.75)');
+  cg.addColorStop(1,'rgba(236,228,150,0)');
+  ctx.fillStyle=cg;
+  ctx.beginPath();ctx.arc(0,0,0.16,0,TAU);ctx.fill();
+
+  /* brzeg wiru */
+  vortexPath(ctx,1);
+  ctx.shadowColor='rgba(216,210,122,0.6)';
+  ctx.shadowBlur=Math.max(4,S*0.04);
+  ctx.lineWidth=0.012;
+  ctx.lineJoin='round';
+  ctx.strokeStyle='rgba(216,210,122,0.92)';
+  ctx.stroke();
+  ctx.shadowBlur=0;
+
+  /* tracery */
+  if(!st.paused)updateParticles(dt,es,rg.m,rg.turb);
+  ctx.lineWidth=0.006;
+  ctx.strokeStyle='rgba(230,220,150,0.25)';
+  ctx.fillStyle='rgba(236,228,160,0.9)';
+  for(var i=0;i<P.length;i++){
+    var q=P[i],tr=q.tr;
+    if(tr.length>=4){
+      ctx.beginPath();
+      ctx.moveTo(tr[0],tr[1]);
+      for(var n=2;n<tr.length;n+=2)ctx.lineTo(tr[n],tr[n+1]);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(Math.cos(q.th)*q.r,Math.sin(q.th)*q.r,0.009,0,TAU);
+    ctx.fill();
+  }
+}
+
+/* schemat Saturna */
+function drawSat(){
+  var S=sv.width/2;
+  if(S<2)return;
+  sctx.setTransform(S,0,0,S,S,S);
+  sctx.clearRect(-1,-1,2,2);
+  var g=sctx.createRadialGradient(0,0,0.1,0,0,1);
+  g.addColorStop(0,'#cdb582');
+  g.addColorStop(0.7,'#a78b57');
+  g.addColorStop(1,'#4a3c22');
+  sctx.fillStyle=g;
+  sctx.beginPath();sctx.arc(0,0,0.98,0,TAU);sctx.fill();
+  var bands=[0.9,0.82,0.74];
+  for(var b=0;b<bands.length;b++){
+    sctx.strokeStyle='rgba(60,45,25,'+(0.2-b*0.05).toFixed(2)+')';
+    sctx.lineWidth=0.025;
+    sctx.beginPath();sctx.arc(0,0,bands[b],0,TAU);sctx.stroke();
+  }
+  var a0=st.t*0.05;
+  function hex(rv){
+    sctx.beginPath();
+    for(var k=0;k<6;k++){
+      var an=a0+k*Math.PI/3,x=Math.cos(an)*rv,y=Math.sin(an)*rv;
+      if(k)sctx.lineTo(x,y);else sctx.moveTo(x,y);
+    }
+    sctx.closePath();
+  }
+  sctx.lineJoin='round';
+  hex(0.64);
+  sctx.fillStyle='rgba(90,110,125,0.30)';
+  sctx.fill();
+  sctx.strokeStyle='rgba(56,76,92,0.85)';
+  sctx.lineWidth=0.07;
+  sctx.stroke();
+  sctx.strokeStyle='rgba(240,230,195,0.55)';
+  sctx.lineWidth=0.008;
+  sctx.stroke();
+  var eg=sctx.createRadialGradient(0,0,0,0,0,0.2);
+  eg.addColorStop(0,'rgba(18,22,36,0.92)');
+  eg.addColorStop(0.7,'rgba(18,22,36,0.55)');
+  eg.addColorStop(1,'rgba(18,22,36,0)');
+  sctx.fillStyle=eg;
+  sctx.beginPath();sctx.arc(0,0,0.2,0,TAU);sctx.fill();
+  sctx.strokeStyle='rgba(235,225,190,0.5)';
+  sctx.lineWidth=0.008;
+  sctx.lineCap='round';
+  for(var arm=0;arm<5;arm++){
+    sctx.beginPath();
+    for(var j=0;j<=20;j++){
+      var s=0.03+j/20*0.17,th=arm*TAU/5+st.t*0.25-3.2*s;
+      var x=Math.cos(th)*s,y=Math.sin(th)*s;
+      if(j)sctx.lineTo(x,y);else sctx.moveTo(x,y);
+    }
+    sctx.stroke();
+  }
+  var vg=sctx.createRadialGradient(0,0,0.75,0,0,1);
+  vg.addColorStop(0,'rgba(0,0,0,0)');
+  vg.addColorStop(1,'rgba(0,0,0,0.55)');
+  sctx.fillStyle=vg;
+  sctx.beginPath();sctx.arc(0,0,0.98,0,TAU);sctx.fill();
+}
+
+/* panel */
+var cache={};
+function setText(id,v){if(cache[id]!==v){cache[id]=v;$(id).textContent=v}}
+var lastMark=-1;
+function readout(rg,es){
+  setText('mVal',rg.turb?'—':String(rg.m));
+  setText('rName',rg.turb?'Rozpad turbulentny':NAMES[rg.m]);
+  var desc;
+  if(rg.turb)desc='Obrót jest za duży dla tej lepkości. Brzeg wiru rwie się i traci kształt.';
+  else desc='Stabilny wzór: fala o m = '+rg.m+' krąży razem z cieczą.'+(rg.m===6?' Tyle boków ma wzór na Saturnie.':'');
+  setText('rDesc',desc);
+  setText('sEs',fmt(es,2)+'×');
+  setText('sRe',fmt(rg.re,1));
+  setText('liveShape',rg.turb?'rozpad, brak stabilnego m':NAMES[rg.m].toLowerCase()+', m = '+rg.m);
+  var pos=(Math.max(0.2,Math.min(3,es))-0.2)/2.8*100;
+  if(Math.abs(pos-lastMark)>0.05){lastMark=pos;$('mark').style.left='calc('+pos.toFixed(2)+'% - 1px)'}
+}
+function buildStrip(){
+  var s=$('strip'),mk=$('mark'),old=s.querySelectorAll('.cell');
+  for(var i=0;i<old.length;i++)old[i].remove();
+  var runs=[],key=null;
+  for(var n=0;n<=140;n++){
+    var es=0.2+n*0.02,rg=regime(es,st.visc),k=rg.turb?'T':rg.m;
+    if(k!==key){runs.push({k:k,n:0});key=k}
+    runs[runs.length-1].n++;
+  }
+  runs.forEach(function(r){
+    var c=document.createElement('span');
+    c.className='cell'+(r.k==='T'?' turb':(r.k===6?' six':''));
+    c.style.flexGrow=r.n;
+    c.style.flexBasis='0';
+    c.title=r.k==='T'?'rozpad turbulentny':'m = '+r.k;
+    c.textContent=r.k==='T'?(r.n>=22?'rozpad':'·'):String(r.k);
+    s.insertBefore(c,mk);
+  });
+}
+
+/* sterowanie */
+$('spin').addEventListener('input',function(e){
+  st.spin=parseFloat(e.target.value);
+  $('spinOut').textContent=fmt(st.spin,2)+'×';
+});
+$('visc').addEventListener('input',function(e){
+  st.visc=parseFloat(e.target.value);
+  $('viscOut').textContent=fmt(st.visc,2);
+  buildStrip();
+});
+function setPaused(v){
+  st.paused=v;
+  var b=$('pp');
+  b.textContent=v?'Wznów':'Pauza';
+  b.classList.toggle('active',v);
+}
+$('pp').addEventListener('click',function(){setPaused(!st.paused)});
+$('stirBtn').addEventListener('click',function(){st.stir=Math.min(1.6,st.stir+0.9)});
+$('toggleSaturn').addEventListener('click',function(){
+  var show=$('saturn').hidden;
+  $('saturn').hidden=!show;
+  this.classList.toggle('active',show);
+  this.setAttribute('aria-pressed',show?'true':'false');
+});
+
+var dragging=false,la=0;
+function ang(e){
+  var r=cv.getBoundingClientRect();
+  return Math.atan2(e.clientY-(r.top+r.height/2),e.clientX-(r.left+r.width/2));
+}
+cv.addEventListener('pointerdown',function(e){
+  dragging=true;la=ang(e);
+  try{cv.setPointerCapture(e.pointerId)}catch(_){}
+});
+cv.addEventListener('pointermove',function(e){
+  if(!dragging)return;
+  var a=ang(e),d=a-la;
+  if(d>Math.PI)d-=TAU;
+  if(d<-Math.PI)d+=TAU;
+  la=a;
+  st.stir=Math.min(1.6,st.stir+Math.abs(d)*0.5);
+});
+['pointerup','pointercancel'].forEach(function(n){cv.addEventListener(n,function(){dragging=false})});
+
+if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)setPaused(true);
+
+buildStrip();
+
+var last=performance.now();
+function frame(now){
+  var dt=Math.min(0.05,(now-last)/1000);
+  last=now;
+  st.stir*=Math.exp(-dt*1.2);
+  if(st.stir<0.001)st.stir=0;
+  var es=st.spin+st.stir,rg=regime(es,st.visc);
+  if(!st.paused)st.t+=dt*Math.max(0.2,es);
+  readout(rg,es);
+  fit(cv);fit(sv);
+  drawCup(rg,es,dt);
+  if(!$('saturn').hidden)drawSat();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+
+</body></html>

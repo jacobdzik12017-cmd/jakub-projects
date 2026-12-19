@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Energia slonca</title>
+<style>
+  html,body{margin:0;padding:0;background:#000;overflow:hidden;height:100%;}
+  canvas{display:block;touch-action:none;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+let W, H, t = 0, boost = 0;
+
+function resize(){
+  W = cv.width = innerWidth * devicePixelRatio;
+  H = cv.height = innerHeight * devicePixelRatio;
+  cv.style.width = innerWidth+'px';
+  cv.style.height = innerHeight+'px';
+}
+addEventListener('resize', resize); resize();
+
+addEventListener('pointerdown', () => boost = 1);
+
+// dwa srodki - dwa "kwiaty" naprzeciwko siebie
+function centers(){
+  const R = Math.min(W, H) * 0.28;
+  return [ {x: W/2 - R*1.6, y: H/2}, {x: W/2 + R*1.6, y: H/2}, R ];
+}
+
+// jeden warkocz: 3 pasma splecione w trojwarkocz, stala jasnosc
+function braid(cx, cy, dir, phase, alpha){
+  const R = centers()[2];
+  const L = W/2 - Math.abs(cx - W/2) - R*0.2; // dlugosc do okolicy srodka
+  const strands = 3;
+  const amp = H*0.055;
+  for(let s=0; s<strands; s++){
+    const off = s * (Math.PI*2/strands);
+    ctx.beginPath();
+    const steps = 90;
+    for(let i=0;i<=steps;i++){
+      const p = i/steps;
+      const x = cx + dir * (R*0.2 + p * L);
+      const y = cy + Math.sin(p*Math.PI*4 + off + phase) * amp * Math.sin(p*Math.PI);
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    // stale pasma: kazda linia pelna jasnosc, bez zaniku
+    ctx.strokeStyle = 'rgba(120,190,255,'+alpha+')';
+    ctx.lineWidth = Math.max(1.2, W*0.0022);
+    ctx.stroke();
+  }
+}
+
+// kwiat: 8 krazacych kol, styki krawedzi = punkty zwarcia
+function flower(cx, cy, spin, phase){
+  const R = centers()[2];
+  const n = 8;
+  for(let i=0;i<n;i++){
+    const a = phase*spin + i*(Math.PI*2/n);
+    const ox = cx + Math.cos(a)*R*0.55;
+    const oy = cy + Math.sin(a)*R*0.55;
+    const r = R*0.30;
+    const g = ctx.createRadialGradient(ox,oy,0, ox,oy,r*2.2);
+    g.addColorStop(0,'rgba(255,240,180,0.55)');
+    g.addColorStop(0.4,'rgba(255,170,60,0.28)');
+    g.addColorStop(1,'rgba(255,120,30,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(ox,oy,r*2.2,0,7); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,210,120,0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(ox,oy,r,0,7); ctx.stroke();
+  }
+}
+
+// zwarcie w srodkowym punkcie - jasna, pulsujaca plama
+function clash(){
+  const x = W/2, y = H/2;
+  const pulse = 0.75 + 0.25*Math.sin(t*1.4) + boost*0.6;
+  const r = Math.min(W,H)*0.16*pulse;
+  const g = ctx.createRadialGradient(x,y,0,x,y,r*2.5);
+  g.addColorStop(0,'rgba(255,255,240,'+(0.85*pulse)+')');
+  g.addColorStop(0.3,'rgba(255,220,140,'+(0.45*pulse)+')');
+  g.addColorStop(1,'rgba(255,150,50,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x,y,r*2.5,0,7); ctx.fill();
+  // promienie - wiatr sloneczny, wychodza stale, bez zaniku
+  for(let i=0;i<24;i++){
+    const a = i*(Math.PI*2/24) + t*0.15;
+    const len = r*2 + Math.min(W,H)*0.10;
+    ctx.strokeStyle = 'rgba(255,235,180,'+(0.30*pulse)+')';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x+Math.cos(a)*r*0.8, y+Math.sin(a)*r*0.8);
+    ctx.lineTo(x+Math.cos(a)*len, y+Math.sin(a)*len);
+    ctx.stroke();
+  }
+}
+
+function loop(){
+  t += 0.016;
+  boost *= 0.96;
+  ctx.fillStyle = 'rgba(0,0,10,0.28)';
+  ctx.fillRect(0,0,W,H);
+  const [c1, c2, R] = centers();
+  const phase = t*0.7;
+  flower(c1.x, c1.y, 1, phase);
+  flower(c2.x, c2.y, -1, phase);
+  // warkocze z obu stron do srodka - stala jasnosc jak energia slonca
+  braid(c1.x, c1.y, 1, phase, 0.75);
+  braid(c2.x, c2.y, -1, phase, 0.75);
+  clash();
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

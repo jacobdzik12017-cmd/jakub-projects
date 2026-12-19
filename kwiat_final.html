@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>KWIAT / BIRD OF HERMES</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #04060c;
+    touch-action: none; font-family: ui-monospace, 'Cascadia Code', monospace;
+  }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #emblem {
+    position: fixed; top: 14px; left: 16px;
+    display: flex; align-items: center; gap: 10px;
+    color: #e8c78e; pointer-events: none;
+    text-shadow: 0 0 12px rgba(240, 175, 90, 0.45);
+  }
+  #emblem svg { width: 28px; height: 28px; flex-shrink: 0; }
+  #emblem .title { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; }
+  #emblem .sub { font-size: 9px; color: #7fa6c9; letter-spacing: 1px; margin-top: 2px; }
+  #hud {
+    position: fixed; top: 14px; right: 16px;
+    text-align: right; color: #9fd8ff; font-size: 12px; line-height: 1.45;
+    pointer-events: none; text-shadow: 0 0 10px rgba(70, 160, 255, 0.55);
+  }
+  #hud .val { font-size: 14px; font-weight: 700; color: #fff; }
+  #hud .warn { color: #ff7b9c; font-weight: 700; animation: pulse 0.4s infinite alternate; }
+  #hint {
+    position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+    color: #5e82a8; font-size: 11px; text-align: center; width: 92%;
+    pointer-events: none; letter-spacing: 0.4px;
+  }
+  @keyframes pulse { from { opacity: 0.5; } to { opacity: 1; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="emblem">
+  <svg viewBox="0 0 40 40" fill="none">
+    <circle cx="20" cy="20" r="18" stroke="#e8c78e" stroke-width="1.3" stroke-opacity="0.7"/>
+    <path d="M20 5 L24 16 L36 14 L25 22 L28 34 L20 26 L12 34 L15 22 L4 14 L16 16 Z" stroke="#f29cb8" stroke-width="1.2" fill="rgba(240,180,100,0.12)"/>
+    <circle cx="20" cy="20" r="3" fill="#ffd98e"/>
+  </svg>
+  <div>
+    <div class="title">BIRD OF HERMES — TERMINAL</div>
+    <div class="sub">KWIAT // KOLEKTOR ATMOSFERYCZNY</div>
+  </div>
+</div>
+
+<div id="hud"></div>
+<div id="hint">PRZYTRZYMAJ: JONIZACJA &middot; PRZECIĄGNIJ: OBRÓT OSI 3D &middot; KLIK W HEXAGON: ROZŁADUNEK</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  const hud = document.getElementById('hud');
+
+  let W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    cv.width = W * DPR;
+    cv.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- FIZYKA I STAN ----------
+  let E = 0.22;              // energia 0..1
+  let collectedIons = 0;     // licznik zebranych jonów
+  let t = 0;                 // czas symulacji
+  let lastTime = performance.now();
+  let flash = 0;             // błysk rozładowania
+  let activeBolts = [];      // aktywne błyskawice
+  let overloadTimer = 0;
+  let lowChargeHint = 0;     // mrugnięcie HUD przy próbie rozładunku pustego kondensatora
+
+  // Wektor osi dipolowej 3D (jednostkowy) + prędkość kątowa precesji
+  let axis = { x: 0.25, y: -0.92, z: 0.30 };
+  function norm(v) {
+    const l = Math.hypot(v.x, v.y, v.z) || 1;
+    return { x: v.x / l, y: v.y / l, z: v.z / l };
+  }
+  axis = norm(axis);
+
+  function rotX(v, a) {
+    const c = Math.cos(a), s = Math.sin(a);
+    return { x: v.x, y: v.y * c - v.z * s, z: v.y * s + v.z * c };
+  }
+  function rotY(v, a) {
+    const c = Math.cos(a), s = Math.sin(a);
+    return { x: v.x * c + v.z * s, y: v.y, z: -v.x * s + v.z * c };
+  }
+  function rotZ(v, a) {
+    const c = Math.cos(a), s = Math.sin(a);
+    return { x: v.x * c - v.y * s, y: v.x * s + v.y * c, z: v.z };
+  }
+
+  // Gwiazdy w tle
+  const stars = Array.from({ length: 110 }, () => ({
+    x: Math.random(),
+    y: Math.random() * 0.85,
+    r: 0.5 + Math.random() * 1.4,
+    phase: Math.random() * Math.PI * 2,
+    speed: 0.8 + Math.random() * 2.2
+  }));
+
+  // Jony dryfujące w polu pogodowym (~70)
+  const ions = Array.from({ length: 72 }, () => ({
+    x: Math.random(),
+    y: Math.random() * 0.7,
+    vy: 0.04 + Math.random() * 0.04,
+    phase: Math.random() * Math.PI * 2,
+    target: Math.random() < 0.5 ? 0 : 1 // 0 = lewy kwiat, 1 = prawy
+  }));
+
+  // ---------- INTERAKCJA (MYSZ + TOUCH) ----------
+  let pointerDown = false;
+  let isDragging = false;
+  let prevX = 0, prevY = 0, downX = 0, downY = 0;
+
+  function getCaps(cx, cy, R) {
+    return [
+      { x: cx - R * 1.05, y: cy, r: R * 0.56 },
+      { x: cx + R * 1.05, y: cy, r: R * 0.56 }
+    ];
+  }
+
+  function triggerDischarge(cx, cy, R, power) {
+    const caps = getCaps(cx, cy, R);
+    flash = Math.max(flash, power);
+    overloadTimer = 0.45;
+    activeBolts = [];
+    for (const c of caps) {
+      for (let b = 0; b < 2; b++) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = R * (2.6 + Math.random() * 2.4);
+        const tx = c.x + Math.cos(ang) * dist;
+        const ty = c.y + Math.sin(ang) * dist;
+        activeBolts.push({
+          pts: makeBolt(c.x, c.y, tx, ty, R * 0.85, 5),
+          life: 0.28 + Math.random() * 0.15
+        });
+      }
+    }
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    pointerDown = true;
+    isDragging = false;
+    downX = prevX = e.clientX;
+    downY = prevY = e.clientY;
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!pointerDown) return;
+    const dx = e.clientX - prevX;
+    const dy = e.clientY - prevY;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) {
+      isDragging = true;
+    }
+    if (isDragging) {
+      axis = rotY(axis, dx * 0.0085);
+      axis = rotX(axis, dy * 0.0085);
+      axis = norm(axis);
+    }
+    prevX = e.clientX;
+    prevY = e.clientY;
+  });
+
+  window.addEventListener('pointerup', (e) => {
+    if (!pointerDown) return;
+    if (!isDragging) {
+      const cx = W * 0.5, cy = H * 0.54, R = Math.min(W, H) * 0.095;
+      const caps = getCaps(cx, cy, R);
+      for (const c of caps) {
+        if (Math.hypot(e.clientX - c.x, e.clientY - c.y) <= c.r * 1.25) {
+          if (E > 0.08) {
+            E = Math.max(0.04, E - 0.38);
+            triggerDischarge(cx, cy, R, 0.75);
+          } else {
+            lowChargeHint = 1.2; // mrugnij HUD: za mało ładunku
+          }
+          break;
+        }
+      }
+    }
+    pointerDown = false;
+    isDragging = false;
+  });
+
+  window.addEventListener('pointercancel', () => {
+    pointerDown = false;
+    isDragging = false;
+  });
+
+  // ---------- GEOMETRIA POMOCNICZA ----------
+  function makeBolt(x1, y1, x2, y2, disp, depth) {
+    if (depth === 0) return [[x1, y1], [x2, y2]];
+    const mx = (x1 + x2) * 0.5 + (Math.random() - 0.5) * disp;
+    const my = (y1 + y2) * 0.5 + (Math.random() - 0.5) * disp;
+    const left = makeBolt(x1, y1, mx, my, disp * 0.56, depth - 1);
+    const right = makeBolt(mx, my, x2, y2, disp * 0.56, depth - 1);
+    left.pop();
+    return left.concat(right);
+  }
+
+  function getOrthoBasis(n) {
+    const ref = Math.abs(n.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+    let ux = ref.y * n.z - ref.z * n.y;
+    let uy = ref.z * n.x - ref.x * n.z;
+    let uz = ref.x * n.y - ref.y * n.x;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+    const vx = n.y * uz - n.z * uy;
+    const vy = n.z * ux - n.x * uz;
+    const vz = n.x * uy - n.y * ux;
+    return { u: { x: ux, y: uy, z: uz }, v: { x: vx, y: vy, z: vz } };
+  }
+
+  function drawFlower(x, y, R, dir, glow) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    const halo = ctx.createRadialGradient(0, 0, R * 0.1, 0, 0, R * 1.45);
+    halo.addColorStop(0, `rgba(255, 200, 130, ${0.18 + 0.35 * glow})`);
+    halo.addColorStop(0.6, `rgba(240, 120, 175, ${0.08 + 0.2 * glow})`);
+    halo.addColorStop(1, 'rgba(240, 120, 175, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(245, 195, 125, ${0.35 + 0.45 * glow})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 1.12, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const rotSpeed = 0.45 + glow * 0.9 + (pointerDown && !isDragging ? 0.8 : 0);
+    for (let i = 0; i < 6; i++) {
+      ctx.save();
+      ctx.rotate(i * (Math.PI / 3) + t * rotSpeed * dir);
+      ctx.beginPath();
+      ctx.ellipse(R * 0.56, 0, R * 0.52, R * 0.24, 0, 0, Math.PI * 2);
+      const pg = ctx.createLinearGradient(0, 0, R * 1.05, 0);
+      pg.addColorStop(0, `rgba(255, 215, 130, ${0.22 + 0.35 * glow})`);
+      pg.addColorStop(1, `rgba(245, 125, 175, ${0.14 + 0.32 * glow})`);
+      ctx.fillStyle = pg;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 220, 165, ${0.45 + 0.45 * glow})`;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const core = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 0.42);
+    core.addColorStop(0, `rgba(255, 250, 230, ${0.35 + 0.65 * glow})`);
+    core.addColorStop(0.5, `rgba(255, 190, 120, ${0.25 + 0.55 * glow})`);
+    core.addColorStop(1, 'rgba(240, 110, 165, 0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawCapacitor(x, y, r, fill, isOverload) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    const drawHexPath = (rad) => {
+      ctx.beginPath();
+      for (let i = 0; i <= 6; i++) {
+        const a = i * (Math.PI / 3) + Math.PI / 6;
+        const px = Math.cos(a) * rad;
+        const py = Math.sin(a) * rad;
+        i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    };
+
+    drawHexPath(r);
+    ctx.fillStyle = 'rgba(10, 18, 34, 0.78)';
+    ctx.fill();
+
+    ctx.save();
+    drawHexPath(r * 0.85);
+    ctx.clip();
+    const levelH = r * 1.7 * fill;
+    const topY = r * 0.85 - levelH;
+    const grad = ctx.createLinearGradient(0, r * 0.85, 0, -r * 0.85);
+    grad.addColorStop(0, 'rgba(70, 150, 255, 0.65)');
+    grad.addColorStop(0.65, 'rgba(145, 205, 255, 0.78)');
+    grad.addColorStop(1, 'rgba(255, 175, 215, 0.9)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(-r, topY, r * 2, levelH + 4);
+
+    ctx.strokeStyle = 'rgba(235, 250, 255, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-r, topY);
+    ctx.lineTo(r, topY);
+    ctx.stroke();
+    ctx.restore();
+
+    drawHexPath(r);
+    ctx.strokeStyle = isOverload
+      ? `rgba(255, 255, 255, ${0.65 + 0.35 * Math.sin(t * 35)})`
+      : `rgba(145, 195, 245, ${0.5 + 0.45 * fill})`;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // ---------- GŁÓWNA PĘTLA ----------
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    t += dt;
+
+    const cx = W * 0.5;
+    const cy = H * 0.54;
+    const S = Math.min(W, H);
+    const R = S * 0.095;
+    const leftFlowerX = W * 0.16;
+    const rightFlowerX = W * 0.84;
+
+    const ionizing = pointerDown && !isDragging;
+
+    // 1. Precesja podwójna osi dipolowej (gdy użytkownik nie ciągnie)
+    if (!isDragging) {
+      axis = rotY(axis, 0.34 * dt);
+      axis = rotZ(axis, -0.21 * dt);
+      axis = rotX(axis, 0.14 * Math.sin(t * 0.37) * dt);
+      axis = norm(axis);
+    }
+
+    // 2. Bilans energetyczny
+    const passiveGain = 0.012;
+    const activeGain = ionizing ? 0.145 : 0;
+    const decay = 0.018 * E;
+    E += (passiveGain + activeGain - decay) * dt;
+    E = Math.max(0, Math.min(1, E));
+
+    if (overloadTimer > 0) overloadTimer -= dt;
+    if (lowChargeHint > 0) lowChargeHint -= dt;
+
+    // Przeładowanie > 75%
+    if (E > 0.75) {
+      E = 0.42;
+      triggerDischarge(cx, cy, R, 0.95);
+    }
+    flash *= Math.pow(0.002, dt);
+
+    // ---------- RYSOWANIE ----------
+    // 1. TŁO: kosmos z atmosferą
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#04060c');
+    bg.addColorStop(0.42, '#081224');
+    bg.addColorStop(0.78, '#0d1e38');
+    bg.addColorStop(1, '#04060c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    for (const s of stars) {
+      const alpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+      ctx.fillStyle = `rgba(210, 230, 255, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(s.x * W, s.y * H, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2. POLE POGODOWE
+    const fieldTop = H * 0.08;
+    const fieldBot = cy - R * 1.45;
+    ctx.strokeStyle = `rgba(95, 165, 255, ${0.11 + (ionizing ? 0.08 : 0)})`;
+    ctx.lineWidth = 1;
+    const cols = Math.max(7, Math.floor(W / 95));
+    for (let i = 1; i < cols; i++) {
+      const gx = (W / cols) * i;
+      const sway = Math.sin(t * 0.6 + i) * 5;
+      ctx.beginPath();
+      ctx.moveTo(gx, fieldTop);
+      ctx.lineTo(gx + sway, fieldBot);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(gx + sway - 3.5, fieldBot - 7);
+      ctx.lineTo(gx + sway, fieldBot);
+      ctx.lineTo(gx + sway + 3.5, fieldBot - 7);
+      ctx.stroke();
+    }
+
+    // Jony dryfujące ku kwiatom-zbieraczom
+    for (const io of ions) {
+      const targetX = io.target === 0 ? leftFlowerX : rightFlowerX;
+      const pull = ionizing ? 2.4 : 1.0;
+      io.y += io.vy * pull * (0.7 + 0.6 * E) * dt;
+      const ix = io.x * W + Math.sin(t * 1.4 + io.phase) * 8;
+      const iy = io.y * H;
+
+      if (iy > cy - R * 2.2) {
+        io.x += ((targetX - ix) / W) * 2.6 * pull * dt;
+      }
+
+      if (Math.hypot(ix - targetX, iy - cy) < R * 1.15) {
+        // jon realnie złapany przez zbieracz
+        collectedIons++;
+        E = Math.min(1, E + (ionizing ? 0.0022 : 0.001));
+        io.y = Math.random() * 0.08;
+        io.x = Math.random();
+        io.target = Math.random() < 0.5 ? 0 : 1;
+      } else if (iy > cy + R * 0.6) {
+        // przelatujący obok — zawrót bez naliczenia
+        io.y = Math.random() * 0.08;
+        io.x = Math.random();
+        io.target = Math.random() < 0.5 ? 0 : 1;
+      }
+
+      ctx.fillStyle = ionizing ? 'rgba(170, 225, 255, 0.72)' : 'rgba(130, 195, 255, 0.45)';
+      ctx.beginPath();
+      ctx.arc(ix, iy, ionizing ? 2.1 : 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. DWA KWIATY-ZBIERACZE + NICI
+    for (const fx of [leftFlowerX, rightFlowerX]) {
+      ctx.save();
+      ctx.setLineDash([4, 8]);
+      ctx.lineDashOffset = -t * (35 + 45 * E);
+      ctx.strokeStyle = `rgba(130, 195, 255, ${0.18 + 0.38 * E + (ionizing ? 0.2 : 0)})`;
+      ctx.lineWidth = 1.4;
+      for (const offset of [-R * 0.45, 0, R * 0.45]) {
+        ctx.beginPath();
+        ctx.moveTo(fx + offset * 0.5, cy - R * 1.15);
+        ctx.lineTo(fx + offset * 1.6, H * 0.07);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    drawFlower(leftFlowerX, cy, R, 1, E);
+    drawFlower(rightFlowerX, cy, R, -1, E);
+
+    // 4. WARKOCZE
+    for (const side of [0, 1]) {
+      const x0 = side === 0 ? leftFlowerX + R * 1.05 : rightFlowerX - R * 1.05;
+      const x1 = side === 0 ? cx - R * 1.55 : cx + R * 1.55;
+      for (let j = -1; j <= 1; j++) {
+        ctx.beginPath();
+        for (let u = 0; u <= 1.001; u += 0.04) {
+          const env = Math.sin(u * Math.PI);
+          const wave = Math.sin(u * 9 - t * 3.2 + j * 2.1) * S * 0.016 * env;
+          const x = x0 + (x1 - x0) * u;
+          const y = cy + j * S * 0.018 * env + wave;
+          u === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        const alpha = 0.22 + 0.52 * E + 0.12 * Math.sin(t * 4 + j);
+        ctx.strokeStyle = j === 0
+          ? `rgba(255, 200, 145, ${alpha})`
+          : `rgba(120, 185, 255, ${alpha})`;
+        ctx.lineWidth = j === 0 ? 2 : 1.4;
+        ctx.stroke();
+      }
+    }
+
+    // Rdzeń planety
+    const planetR = R * 2.15;
+    const planetGrad = ctx.createRadialGradient(cx - planetR * 0.25, cy - planetR * 0.25, planetR * 0.1, cx, cy, planetR);
+    planetGrad.addColorStop(0, 'rgba(35, 65, 115, 0.28)');
+    planetGrad.addColorStop(0.75, 'rgba(14, 28, 56, 0.18)');
+    planetGrad.addColorStop(1, 'rgba(90, 165, 255, 0.04)');
+    ctx.fillStyle = planetGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, planetR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(110, 175, 255, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // 5. OŚ DIPOLOWA 3D + BIEGUNY
+    const poleDist = planetR * 1.05;
+    const pPlus = {
+      x: cx + axis.x * poleDist,
+      y: cy + axis.y * poleDist,
+      z: axis.z
+    };
+    const pMinus = {
+      x: cx - axis.x * poleDist,
+      y: cy - axis.y * poleDist,
+      z: -axis.z
+    };
+
+    const axisGrad = ctx.createLinearGradient(pMinus.x, pMinus.y, pPlus.x, pPlus.y);
+    axisGrad.addColorStop(0, 'rgba(255, 135, 65, 0.85)');
+    axisGrad.addColorStop(0.5, `rgba(255, 55, 55, ${0.65 + 0.35 * E})`);
+    axisGrad.addColorStop(1, 'rgba(85, 235, 155, 0.85)');
+    ctx.strokeStyle = axisGrad;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(pMinus.x, pMinus.y);
+    ctx.lineTo(pPlus.x, pPlus.y);
+    ctx.stroke();
+
+    // 8. WYJŚCIA OSIOWE
+    for (const dir of [-1, 1]) {
+      for (let i = 0; i < 6; i++) {
+        const prog = (t * (0.45 + 0.5 * E) + i / 6) % 1;
+        const dist = planetR * 0.9 + prog * S * 0.15;
+        const jx = cx + axis.x * dir * dist + Math.sin(prog * 9 + i) * 5;
+        const jy = cy + axis.y * dir * dist + Math.cos(prog * 9 + i) * 5;
+        const alpha = (1 - prog) * (0.25 + 0.65 * E);
+        ctx.fillStyle = i % 2 === 0
+          ? `rgba(255, 215, 110, ${alpha})`
+          : `rgba(255, 105, 180, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(jx, jy, 1.8 + 2.6 * E * (1 - prog), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 6. TOROID PROSTOPADŁY DO OSI 3D
+    const basis = getOrthoBasis(axis);
+    for (let layer = 1; layer <= 3; layer++) {
+      const torR = R * (1.25 + 0.32 * layer);
+      ctx.save();
+      ctx.setLineDash([8, 8]);
+      ctx.lineDashOffset = -t * (25 + 30 * layer);
+      ctx.strokeStyle = `rgba(115, 195, 255, ${(0.18 + 0.36 * E) * (1.15 - 0.18 * layer)})`;
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      const segs = 48;
+      for (let s = 0; s <= segs; s++) {
+        const a = (s / segs) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const px = cx + (basis.u.x * ca + basis.v.x * sa) * torR;
+        const py = cy + (basis.u.y * ca + basis.v.y * sa) * torR;
+        s === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 6 cząstek krążących w płaszczyźnie toroidu
+    const partR = R * 1.88;
+    for (let k = 0; k < 6; k++) {
+      const a = t * (1.1 + 1.2 * E) + (k * Math.PI * 2) / 6;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const px = cx + (basis.u.x * ca + basis.v.x * sa) * partR;
+      const py = cy + (basis.u.y * ca + basis.v.y * sa) * partR;
+      const pz = basis.u.z * ca + basis.v.z * sa;
+      const scale = 0.75 + 0.45 * pz;
+      ctx.fillStyle = `rgba(190, 232, 255, ${0.45 + 0.5 * E})`;
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(1.2, 2.3 * scale), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Markery biegunów
+    const drawPoleMarker = (p, label, color) => {
+      const depthScale = 0.8 + 0.3 * p.z;
+      const rad = 7.5 * depthScale;
+      ctx.save();
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#04060c';
+      ctx.font = `bold ${Math.round(12 * depthScale)}px monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, p.x, p.y + 0.5);
+      ctx.restore();
+    };
+    drawPoleMarker(pPlus, '+', '#5ef2a0');
+    drawPoleMarker(pMinus, '−', '#ff9848');
+
+    // 7. DWA KONDENSATORY
+    const caps = getCaps(cx, cy, R);
+    drawCapacitor(caps[0].x, caps[0].y, caps[0].r, E, overloadTimer > 0);
+    drawCapacitor(caps[1].x, caps[1].y, caps[1].r, E, overloadTimer > 0);
+
+    // Mostek łączący kondensatory
+    ctx.strokeStyle = `rgba(185, 225, 255, ${0.28 + 0.55 * E})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(caps[0].x + caps[0].r * 0.86, cy);
+    ctx.lineTo(caps[1].x - caps[1].r * 0.86, cy);
+    ctx.stroke();
+
+    // 9. ROZŁADUNEK PRZEŁADOWANIOWY
+    for (let i = activeBolts.length - 1; i >= 0; i--) {
+      const b = activeBolts[i];
+      b.life -= dt;
+      if (b.life <= 0) {
+        activeBolts.splice(i, 1);
+        continue;
+      }
+      const a = Math.min(1, b.life * 3.5);
+      ctx.save();
+      ctx.strokeStyle = `rgba(130, 195, 255, ${a * 0.55})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      b.pts.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt[0], pt[1]) : ctx.lineTo(pt[0], pt[1]));
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(255, 255, 255, ${a})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (flash > 0.01) {
+      ctx.fillStyle = `rgba(225, 242, 255, ${flash * 0.28})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // 10. HUD
+    const pct = Math.round(E * 100);
+    const kv = Math.round(E * 300);
+    let hudText =
+      `POTENCJAŁ: <span class="val">${pct}%</span> (${kv} kV)<br>` +
+      `ZEBRANE JONY: <span class="val">${collectedIons}</span>` +
+      (overloadTimer > 0 ? `<br><span class="warn">⚡ WYŁADOWANIE ŁUKU</span>` : '');
+    if (lowChargeHint > 0) {
+      hudText += `<br><span class="warn">ZA MAŁO ŁADUNKU</span>`;
+    }
+    hud.innerHTML = hudText;
+
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

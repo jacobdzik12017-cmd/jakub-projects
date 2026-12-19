@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Kwiat — toroid na osi biegunowej</title>
+<style>
+html,body{margin:0;height:100%;background:#04060c;overflow:hidden;touch-action:none}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;top:10px;right:12px;color:#9fd8ff;font:12px monospace;opacity:.85;pointer-events:none}
+#hint{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);color:#5a7ea6;font:11px monospace;opacity:.7;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">ENERGIA <span id="e">35</span>%</div>
+<div id="hint">dotknij = energia &nbsp;·&nbsp; przeciągnij = oś biegunów</div>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const hud=document.getElementById('e');
+let W,H;
+function resize(){const d=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0);}
+addEventListener('resize',resize);resize();
+
+let energy=35,press=false,t=0,rot=0,dischGlow=0;
+let polA=Math.PI*0.42,polB=0.4;
+let trail=[],parts=[];
+let lp=[0,0];
+
+function pos(e){const r=cv.getBoundingClientRect();const p=e.touches?e.touches[0]:e;return[p.clientX-r.left,p.clientY-r.top];}
+cv.addEventListener('pointerdown',e=>{press=true;cv.setPointerCapture(e.pointerId);lp=pos(e);});
+cv.addEventListener('pointermove',e=>{if(!press)return;const p=pos(e);polB+=(p[0]-lp[0])*0.006;polA=Math.max(0.12,Math.min(Math.PI-0.12,polA-(p[1]-lp[1])*0.006));lp=p;});
+addEventListener('pointerup',()=>{press=false;});
+addEventListener('pointercancel',()=>{press=false;});
+
+function norm(v){const l=Math.hypot(v[0],v[1],v[2])||1;return[v[0]/l,v[1]/l,v[2]/l];}
+function cross(a,b){return[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
+function perp(u){const r=Math.abs(u[1])<0.9?[0,1,0]:[1,0,0];const n1=norm(cross(u,r));const n2=cross(u,n1);return[n1,n2];}
+
+const TILT=-0.5,FOC=950;
+let cxp=0,cyp=0;
+function P(v){const ca=Math.cos(TILT),sa=Math.sin(TILT);
+  const y=v[1]*ca-v[2]*sa,z=v[1]*sa+v[2]*ca;
+  const s=FOC/(FOC-z*0.9);
+  return[cxp+v[0]*s,cyp+y*s,z,s];}
+
+function frame(){
+ t++;
+ if(press)energy=Math.min(100,energy+0.35);else energy+=(35-energy)*0.004;
+ if(energy>75){energy=Math.max(75,energy-0.7);dischGlow=1;}
+ dischGlow*=0.94;
+ rot+=0.004+energy*0.00045;
+ polB+=0.0042*(0.4+energy/70);
+ polA+=(0.5+0.42*Math.sin(t*0.0015)-polA)*0.002;
+
+ const u=[Math.sin(polA)*Math.cos(polB),Math.cos(polA),Math.sin(polA)*Math.sin(polB)];
+ const[n1,n2]=perp(u);
+ cxp=W/2;cyp=H*0.56;
+ const L=Math.min(W,H)*0.26,Rt=L*0.8,R=L*0.3;
+ const wP=[u[0]*L,u[1]*L,u[2]*L],wM=[-u[0]*L,-u[1]*L,-u[2]*L];
+ const sP=P(wP),sM=P(wM);
+ const E=energy/100;
+
+ g.fillStyle='#04060c';g.fillRect(0,0,W,H);
+
+ // ---- pobór paliwa (zielony) ----
+ const fx1=W*0.09,fy1=cyp,fx2=W*0.91,fy2=cyp;
+ const hunger=1-E;
+ g.lineWidth=2;
+ for(const side of[0,1]){
+   const fx=side?fx2:fx1, dir=side?-1:1;
+   g.strokeStyle='rgba(60,220,120,'+(0.25+0.5*hunger)+')';
+   g.setLineDash([9,13]);g.lineDashOffset=-t*1.6*dir;
+   g.beginPath();g.moveTo(side?W:0,fy1);g.lineTo(fx,fy1);g.stroke();
+   g.setLineDash([]);
+   for(let k=0;k<3;k++){
+     const ph=((t*0.02*(0.5+hunger))%1);
+     const xx=side?(fx+(W-fx)*((ph+k/3)%1)):(fx*(1-((ph+k/3)%1)));
+     g.fillStyle='rgba(80,255,150,'+(0.4+0.5*hunger)+')';
+     g.beginPath();
+     g.moveTo(xx+7*dir,fy1);g.lineTo(xx-3*dir,fy1-6);g.lineTo(xx-3*dir,fy1+6);g.closePath();g.fill();
+   }
+ }
+
+ // ---- kwiaty ----
+ for(const fx of[fx1,fx2]){
+   g.save();g.translate(fx,fy1);
+   g.strokeStyle='rgba(230,210,80,0.9)';g.fillStyle='rgba(210,190,60,0.25)';g.lineWidth=2;
+   for(let i=0;i<8;i++){g.save();g.rotate(i*Math.PI/4+t*0.004*(i%2?1:-1));
+     g.beginPath();g.ellipse(0,-R*0.75,R*0.28,R*0.62,0,0,Math.PI*2);g.fill();g.stroke();g.restore();}
+   g.beginPath();g.arc(0,0,R*0.28,0,Math.PI*2);g.fillStyle='#f5e6a0';g.fill();
+   g.beginPath();g.arc(0,0,R*0.16+R*0.08*E,0,Math.PI*2);g.strokeStyle='rgba(255,255,220,'+(0.5+0.5*E)+')';g.stroke();
+   g.restore();
+ }
+
+ // ---- warkocze (niebieskie pasma) ----
+ g.lineWidth=1.6;
+ for(let s=0;s<6;s++){
+   const off=(s-2.5)*14;
+   g.strokeStyle='rgba(90,140,255,'+(0.3+0.4*E)+')';
+   g.beginPath();
+   g.moveTo(fx1,fy1+off*0.4);
+   g.quadraticCurveTo(cxp*0.55, fy1+off*2.2 - Math.sin(t*0.03+s)*12, cxp, cyp+off*0.15);
+   g.stroke();
+   g.beginPath();
+   g.moveTo(fx2,fy2+off*0.4);
+   g.quadraticCurveTo(cxp*1.45, fy2+off*2.2 - Math.cos(t*0.03+s)*12, cxp, cyp-off*0.15);
+   g.stroke();
+ }
+
+ // ---- sfera orbity (słaba) ----
+ const sc0=P([0,0,0]);
+ g.strokeStyle='rgba(120,160,220,0.14)';g.lineWidth=1;
+ g.beginPath();g.arc(sc0[0],sc0[1],L*1.02,0,Math.PI*2);g.stroke();
+
+ // ---- toroid NA OSI: pierścień prostopadły do osi, oś prześwietla dziurę ----
+ const rings=[Rt*1.02,Rt*0.86,Rt*0.7];
+ for(let ri=0;ri<rings.length;ri++){
+   const Rt2=rings[ri],N=90;
+   for(let i=0;i<N;i++){
+     const th1=i/N*Math.PI*2,th2=(i+1)/N*Math.PI*2;
+     const v1=[ (n1[0]*Math.cos(th1)+n2[0]*Math.sin(th1))*Rt2,(n1[1]*Math.cos(th1)+n2[1]*Math.sin(th1))*Rt2,(n1[2]*Math.cos(th1)+n2[2]*Math.sin(th1))*Rt2];
+     const v2=[ (n1[0]*Math.cos(th2)+n2[0]*Math.sin(th2))*Rt2,(n1[1]*Math.cos(th2)+n2[1]*Math.sin(th2))*Rt2,(n1[2]*Math.cos(th2)+n2[2]*Math.sin(th2))*Rt2];
+     const a1=P(v1),a2=P(v2);
+     const depth=Math.max(0.08,Math.min(1,(a1[2]+Rt2)/(2*Rt2)));
+     let flow=Math.pow(Math.max(0,Math.cos(th1 - t*0.045 - ri*0.5)),6);
+     g.strokeStyle='rgba(120,190,255,'+(0.10+0.55*depth*E+0.5*flow*E)+')';
+     g.lineWidth=1.2+2.2*flow;
+     g.beginPath();g.moveTo(a1[0],a1[1]);g.lineTo(a2[0],a2[1]);g.stroke();
+   }
+ }
+
+ // ---- pole: linie od + do - ----
+ for(const[nrm,grp]of[[n1,0],[n2,1]]){
+   for(const k of[-1,-0.55,0.55,1]){
+     const b=k*Rt*1.15;
+     const c1=[u[0]*L*0.5+nrm[0]*b*1.7,u[1]*L*0.5+nrm[1]*b*1.7,u[2]*L*0.5+nrm[2]*b*1.7];
+     const c2=[-u[0]*L*0.5+nrm[0]*b*1.7,-u[1]*L*0.5+nrm[1]*b*1.7,-u[2]*L*0.5+nrm[2]*b*1.7];
+     const q1=P(c1),q2=P(c2);
+     const inner=1-Math.abs(k)/1.2;
+     g.strokeStyle='rgba(150,200,255,'+(0.12+0.4*inner*E)+')';
+     g.lineWidth=1+inner*1.4;
+     g.beginPath();g.moveTo(sP[0],sP[1]);g.bezierCurveTo(q1[0],q1[1],q2[0],q2[1],sM[0],sM[1]);g.stroke();
+   }
+ }
+
+ // ---- czerwona oś + <-> - ----
+ g.strokeStyle='rgba(255,70,60,'+(0.55+0.45*E)+')';g.lineWidth=3+2*E;
+ g.beginPath();g.moveTo(sP[0],sP[1]);g.lineTo(sM[0],sM[1]);g.stroke();
+
+ // ---- planeta ----
+ const pr=R*sc0[3];
+ const gr=g.createRadialGradient(sc0[0]-pr*0.3,sc0[1]-pr*0.3,pr*0.1,sc0[0],sc0[1],pr);
+ gr.addColorStop(0,'rgba(90,130,200,0.95)');gr.addColorStop(1,'rgba(20,35,70,0.95)');
+ g.fillStyle=gr;g.beginPath();g.arc(sc0[0],sc0[1],pr,0,Math.PI*2);g.fill();
+ g.strokeStyle='rgba(160,200,255,0.5)';g.lineWidth=1.5;g.stroke();
+
+ // ---- kwiat ze środka (rosetta) ----
+ const ra=Math.max(0,Math.min(1,(energy-38)/60));
+ if(ra>0.01){g.save();g.translate(cxp,cyp);g.rotate(-rot*0.6);
+   g.strokeStyle='rgba(255,190,240,'+(0.75*ra)+')';g.lineWidth=1.4;
+   for(let i=0;i<8;i++){g.save();g.rotate(i*Math.PI/4);
+     g.beginPath();g.ellipse(0,-pr*1.15,pr*0.3,pr*0.85,0,0,Math.PI*2);g.stroke();g.restore();}
+   g.restore();}
+
+ // ---- interceptor: gwiazda z rombów + hexagony ----
+ g.save();g.translate(cxp,cyp);
+ const hs=pr*1.15;
+ g.save();g.rotate(rot*0.5);
+ const glow=dischGlow;
+ g.strokeStyle='rgba(160,190,220,'+(0.8+0.2*glow)+')';
+ g.lineWidth=2+3*glow;
+ for(const hx of[-1,1]){
+   g.beginPath();
+   for(let i=0;i<6;i++){const a=i*Math.PI/3+Math

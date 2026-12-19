@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flower of Life - Final Optimized</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: monospace; }
+        canvas { width: 100vw; height: 100vh; display: block; cursor: grab; }
+        canvas:active { cursor: grabbing; }
+        #ui {
+            position: absolute; top: 10px; left: 10px; color: #fff;
+            background: rgba(0,0,0,0.6); padding: 10px; border-radius: 4px;
+            pointer-events: none; user-select: none;
+        }
+        #controls { position: absolute; bottom: 10px; left: 10px; display: flex; gap: 6px; }
+        button {
+            background: #222; color: #fff; border: 1px solid #555;
+            padding: 6px 10px; border-radius: 4px; cursor: pointer; font-family: monospace;
+        }
+        button:hover { background: #3a3a3a; }
+        .recording { background: #a00 !important; border-color: #f44 !important; }
+        #error {
+            position: absolute; top: 10px; right: 10px; color: #ff6b6b;
+            background: rgba(0,0,0,0.75); padding: 8px 10px; border-radius: 4px;
+            font-size: 12px; max-width: 45vw; white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        FPS: <span id="fps">0</span> | Mode: <span id="mode-name">Orbit</span> | Pal: <span id="pal-name">Cyber</span>
+    </div>
+    <div id="error"></div>
+    <div id="controls">
+        <button id="btn-png" type="button">PNG</button>
+        <button id="btn-rec" type="button">REC</button>
+    </div>
+    <canvas id="canvas"></canvas>
+
+    <script type="module">
+        const canvas = document.getElementById('canvas');
+        const errorEl = document.getElementById('error');
+        const fpsEl = document.getElementById('fps');
+        const modeNameEl = document.getElementById('mode-name');
+        const palNameEl = document.getElementById('pal-name');
+        const btnPng = document.getElementById('btn-png');
+        const btnRec = document.getElementById('btn-rec');
+
+        const palettes = [
+            { name: 'Cyber', c1: [1.0, 0.2, 0.5], c2: [0.1, 0.8, 1.0] },
+            { name: 'Gold',  c1: [1.0, 0.8, 0.2], c2: [0.5, 0.3, 0.1] },
+            { name: 'Matrix',c1: [0.0, 1.0, 0.4], c2: [0.0, 0.2, 0.1] },
+        ];
+
+        // Stan palet: Continuous Lerp
+        let palIdx = 0;
+        let curC1 = [...palettes[0].c1];
+        let curC2 = [...palettes[0].c2];
+        const palLerpSpeed = 6.0;
+
+        // Układ Uniforms (64 bajty, wyrównany do 16B):
+        // [0] time, [1..2] resolution, [3] yaw, [4] pitch, [5] dist, [6] focus, [7] isSliceMode,
+        // [8..10] palette1, [11] pad1, [12..14] palette2, [15] sliceW
+        const shaderCode = `
+            struct Uniforms {
+                time : f32,
+                resolution : vec2<f32>,
+                yaw : f32,
+                pitch : f32,
+                dist : f32,
+                focus : f32,
+                isSliceMode : f32,
+                palette1 : vec3<f32>,
+                pad1 : f32,
+                palette2 : vec3<f32>,
+                sliceW : f32,
+            };
+
+            @group(0) @binding(0) var<uniform> u : Uniforms;
+            @group(0) @binding(1) var srcTex : texture_2d<f32>;
+            @group(0) @binding(2) var samp : sampler;
+            @group(0) @binding(3) var sceneTexV : texture_2d<f32>;
+
+            fn map4D(p : vec3<f32>) -> f32 {
+                let t = u.time * 0.15;
+                let angle = atan2(p.y, p.x) + t;
+                let r = length(p.xy);
+                let petals = 6.0;
+                let a = (angle * petals) - 6.28318 * floor((angle * petals) / 6.28318) - 3.14159;
+                let _rr = r * (1.0 + 0.15 * sin(a * 3.0 + t * 2.0));
+
+                var d = length(p) - 1.2;
+                for (var i : i32 = 0; i < 6; i = i + 1) {
+                    let fi = f32(i);
+                    let phi = fi * 1.04719 + t * 0.5;
+                    var center = vec3<f32>(cos(phi) * 0.6, sin(phi) * 0.6, 0.0);
+                    center.z = center.z + sin(t + fi) * 0.2;
+                    d = min(d, length(p - center) - 0.6);
+                }
+                return d;
+            }
+
+            fn map4D_slice(p : vec3<f32>, w : f32) -> f32 {
+                let t = u.time * 0.15;
+                var d : f32 = 1e9;
+
+                let dw_main = w;
+                if (abs(dw_main) < 1.2) {
+                    let r_cut = sqrt(max(0.0, 1.44 - dw_main * dw_main));
+                    d = min(d, length(p) - r_cut);
+                }
+
+                for (var i : i32 = 0; i < 6; i = i + 1) {
+                    let fi = f32(i);
+                    let phi = fi * 1.04719 + t * 0.5;
+                    let w_center = sin(t * 1.7 + fi * 1.04719) * 0.75;
+                    let dw = w - w_center;
+                    let r_sphere : f32 = 0.6;
+                    let r2 : f32 = r_sphere * r_sphere;
+
+                    if (abs(dw) < r_sphere) {
+                        let r_cut = sqrt(max(0.0, r2 - dw * dw));
+                        let center = vec3<f32>(cos(phi) * 0.6, sin(phi) * 0.6, sin(t + fi) * 0.2);
+                        d = min(d, length(p - center) - r_cut);
+                    }
+                }
+                return d;
+            }
+
+            fn getSceneDist(p : vec3<f32>) -> f32 {
+                if (u.isSliceMode > 0.5) {
+                    return map4D_slice(p, u.sliceW);
+                } else {
+                    return map4D(p);
+                }
+            }
+
+            fn calcAO(pos : vec3<f32>, nor : vec3<f32>) -> f32 {
+                var occ : f32 = 0.0;
+                var sca : f32 = 1.0;
+                let h1 : f32 = 0.015;
+                occ = occ + (h1 - getSceneDist(pos + h1 * nor)) * sca; sca = sca * 0.72;
+                let h2 : f32 = 0.045;
+                occ = occ + (h2 - getSceneDist(pos + h2 * nor)) * sca; sca = sca * 0.72;
+                let h3 : f32 = 0.090;
+                occ = occ + (h3 - getSceneDist(pos + h3 * nor)) * sca;
+                return clamp(1.0 - 2.6 * occ, 0.0, 1.0);
+            }
+
+            fn getNormal(p : vec3<f32>) -> vec3<f32> {
+                let e : f32 = 0.002;
+                return normalize(vec3<f32>(
+                    getSceneDist(p + vec3<f32>(e, 0.0, 0.0)) - getSceneDist(p - vec3<f32>(e, 0.0, 0.0)),
+                    getSceneDist(p + vec3<f32>(0.0, e, 0.0)) - getSceneDist(p - vec3<f32>(0.0, e, 0.0)),
+                    getSceneDist(p + vec3<f32>(0.0, 0.0, e)) - getSceneDist(p - vec3<f32>(0.0, 0.0, e))
+                ));
+            }
+
+            @vertex
+            fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4<f32> {
+                var pos = array<vec2<f32>, 6>(
+                    vec2<f32>(-1.0, -1.0), vec2<f32>( 1.0, -1.0), vec2<f32>(-1.0,  1.0),
+                    vec2<f32>(-1.0,  1.0), vec2<f32>( 1.0, -1.0), vec2<f32>( 1.0,  1.0)
+                );
+                return vec4<f32>(pos[i], 0.0, 1.0);
+            }
+
+            @fragment
+            fn fs_scene(@builtin(position) fragCoord : vec4<f32>) -> @location(0) vec4<f32> {
+                let res = max(u.resolution, vec2<f32>(1.0, 1.0));
+                let uv = fragCoord.xy / res;
+
+                var ro = vec3<f32>(0.0, 0.0, u.dist);
+                var rd = normalize(vec3<f32>(uv * vec2<f32>(res.x / res.y, 1.0), -1.0));
+
+                if (u.isSliceMode < 0.5) {
+                    let cy = cos(u.yaw); let sy = sin(u.yaw);
+                    let cp = cos(u.pitch); let sp = sin(u.pitch);
+                    let rot = mat3x3<f32>(
+                        vec3<f32>( cy, 0.0, -sy),
+                        vec3<f32>(0.0,  cp,  sp),
+                        vec3<f32>( sy, -sp,  cy)
+                    );
+                    ro = rot * ro;
+                    rd = normalize(rot * rd);
+                }
+
+                var t : f32 = 0.0;
+                var hit : bool = false;
+                for (var i : i32 = 0; i < 112; i = i + 1) {
+                    let d = getSceneDist(ro + rd * t);
+                    if (d < 0.0012) { hit = true; break; }
+                    t = t + d * 0.72;
+                    if (t > 9.0) { break; }
+                }
+
+                if (!hit) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+
+                let p = ro + rd * t;
+                let nor = getNormal(p);
+                let ao = calcAO(p, nor);
+                let diff = max(dot(nor, normalize(vec3<f32>(1.0, 1.0, 1.0))), 0.0);
+
+                let mixVal = 0.5 + 0.5 * sin(p.x * 2.0 + u.time);
+                let col = mix(u.palette1, u.palette2, mixVal);
+                let finalCol = (0.2 + diff * 0.8) * col * ao;
+                let depth = 1.0 - smoothstep(0.0, 9.0, t);
+
+                return vec4<f32>(finalCol, depth);
+            }
+
+            const BLOOM_THRESH : f32 = 0.65;
+            const BLOOM_INT : f32 = 0.75;
+            const BLOOM_RAD : f32 = 2.5;
+            const G9 = array<f32, 5>(0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
+
+            @fragment
+            fn fs_bloom_h(@builtin(position) fragCoord : vec4<f32>) -> @location(0) vec4<f32> {
+                let res = max(u.resolution, vec2<f32>(1.0, 1.0));
+                let uv = fragCoord.xy / res;
+                let texel = vec2<f32>(1.0, 0.0) / res;
+                let radiusPx : f32 = BLOOM_RAD * texel.x;
+
+                let c0 = textureSampleLevel(srcTex, samp, uv, 0.0);
+                var sum : vec3<f32> = max(c0.rgb - vec3<f32>(BLOOM_THRESH), vec3<f32>(0.0)) * G9[0];
+
+                for (var i : i32 = 1; i <= 4; i = i + 1) {
+                    let fi : f32 = f32(i);
+                    let off = vec2<f32>(fi * radiusPx, 0.0);
+                    let sP = textureSampleLevel(srcTex, samp, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+                    let sN = textureSampleLevel(srcTex, samp, clamp(uv - off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+                    sum = sum + (max(sP - vec3<f32>(BLOOM_THRESH), vec3<f32>(0.0)) +
+                                 max(sN - vec3<f32>(BLOOM_THRESH), vec3<f32>(0.0))) * G9[u32(i)];
+                }
+                return vec4<f32>(sum, c0.a);
+            }
+
+            @fragment
+            fn fs_bloom_v(@builtin(position) fragCoord : vec4<f32>) -> @location(0) vec4<f32> {
+                let res = max(u.resolution, vec2<f32>(1.0, 1.0));
+                let uv = fragCoord.xy / res;
+                let texel = vec2<f32>(0.0, 1.0) / res;
+                let radiusPx : f32 = BLOOM_RAD * texel.y;
+
+                let c0 = textureSampleLevel(srcTex, samp, uv, 0.0);
+                var sum : vec3<f32> = c0.rgb * G9[0];
+
+                for (var i : i32 = 1; i <= 4; i = i + 1) {
+                    let fi : f32 = f32(i);
+                    let off = vec2<f32>(0.0, fi * radiusPx);
+             

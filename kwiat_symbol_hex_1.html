@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kwiat 201 MIX - toroid</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none}
+  canvas{display:block;width:100vw;height:100vh}
+  #info{position:fixed;top:8px;right:10px;color:#8af;font:12px monospace;opacity:.8}
+</style>
+</head>
+<body>
+<div id="info">ENERGIA 0%</div>
+<canvas id="c"></canvas>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W,H,T=0,energy=35,hold=false;
+function fit(){W=cv.width=innerWidth*devicePixelRatio;H=cv.height=innerHeight*devicePixelRatio;}
+addEventListener('resize',fit);fit();
+addEventListener('pointerdown',()=>hold=true);
+addEventListener('pointerup',()=>hold=false);
+addEventListener('pointercancel',()=>hold=false);
+
+const P=(x)=>x*W;                    // relative x
+const CY=()=>H/2;                    // center y
+const FLW=P(0.14), FRW=P(0.86);      // flower centers
+const R0=P(0.045);                   // petal ring radius
+
+function petalFlower(cx,cy,r,rot,hue){
+  ctx.save();ctx.translate(cx,cy);ctx.rotate(rot);
+  for(let i=0;i<6;i++){
+    ctx.rotate(Math.PI/3);
+    ctx.beginPath();
+    ctx.ellipse(r*0.55,0,r*0.55,r*0.28,0,0,Math.PI*2);
+    ctx.strokeStyle=`hsla(${hue},80%,60%,.5)`;
+    ctx.lineWidth=2*devicePixelRatio;
+    ctx.stroke();
+  }
+  ctx.beginPath();ctx.arc(0,0,r*0.22,0,Math.PI*2);
+  ctx.fillStyle=`hsla(${hue},90%,75%,.9)`;ctx.fill();
+  ctx.restore();
+}
+
+function braid(cx0,cx1,cy,dir,t,amp){
+  // three strands, constant brightness, never touch
+  const len=cx1-cx0;
+  for(let s=0;s<3;s++){
+    const ph=s*2*Math.PI/3;
+    ctx.beginPath();
+    for(let x=0;x<=len;x+=4){
+      const k=x/len;
+      const edge=Math.sin(k*Math.PI);          // squeeze at both ends
+      const y=cy+dir*amp*edge*Math.sin(k*10+t*2+ph);
+      if(x===0)ctx.moveTo(cx0+x,y);else ctx.lineTo(cx0+x,y);
+    }
+    // brightness modulated by crossing phase: constant mean, alternating
+    const b=0.45+0.35*Math.sin(t*2+ph);
+    ctx.strokeStyle=`hsla(200,80%,${55+15*b}%,${0.5+0.3*b})`;
+    ctx.lineWidth=2.2*devicePixelRatio;
+    ctx.stroke();
+  }
+}
+
+function axis(cy){
+  const g=ctx.createLinearGradient(P(0.1),cy,P(0.9),cy);
+  const p=0.6+0.4*Math.sin(T*3);
+  g.addColorStop(0,'rgba(255,60,60,0.25)');
+  g.addColorStop(0.5,`rgba(255,80,80,${0.55+0.25*p})`);
+  g.addColorStop(1,'rgba(255,60,60,0.25)');
+  ctx.strokeStyle=g;ctx.lineWidth=3*devicePixelRatio;
+  ctx.beginPath();ctx.moveTo(P(0.1),cy);ctx.lineTo(P(0.9),cy);ctx.stroke();
+}
+
+function hexagon(x,y,r,rot,glow){
+  ctx.save();ctx.translate(x,y);ctx.rotate(rot);
+  ctx.beginPath();
+  for(let i=0;i<6;i++){const a=i*Math.PI/3;const px=Math.cos(a)*r,py=Math.sin(a)*r;i?ctx.lineTo(px,py):ctx.moveTo(px,py);}
+  ctx.closePath();
+  ctx.strokeStyle=`rgba(180,200,220,${0.5+glow})`;
+  ctx.lineWidth=2*devicePixelRatio;ctx.stroke();
+  if(glow>0){ctx.fillStyle=`rgba(150,190,255,${glow*0.25})`;ctx.fill();}
+  ctx.restore();
+}
+
+function symbol(cx,cy,r,rotE,glow){
+  // two hexagons side by side
+  hexagon(cx-r*0.52,cy,r*0.6,0.15+T*0.2*(1+rotE),glow);
+  hexagon(cx+r*0.52,cy,r*0.6,0.15+T*0.2*(1+rotE),glow);
+  // four-pointed star from rhombi, rotates with energy
+  ctx.save();ctx.translate(cx,cy);ctx.rotate(T*rotE*2.5);
+  for(let i=0;i<4;i++){
+    ctx.rotate(Math.PI/2);
+    ctx.beginPath();
+    ctx.moveTo(0,-r*1.15);ctx.lineTo(r*0.3,-r*0.3);ctx.lineTo(0,0);ctx.lineTo(-r*0.3,-r*0.3);ctx.closePath();
+    ctx.strokeStyle=`rgba(220,230,255,${0.7})`;
+    ctx.fillStyle=`rgba(200,220,255,${0.15+glow*0.3})`;
+    ctx.lineWidth=1.6*devicePixelRatio;ctx.fill();ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function toroid(cx,cy,R,t,inten){
+  // closed circulations: out at poles, wrap around sides, return at bottom
+  for(let i=0;i<7;i++){
+    const k=i/6;
+    const rx=R*(0.45+0.55*k);
+    const ry=R*(1.25-0.75*k);
+    const phase=t*(1.2+0.4*k)+k*2;
+    ctx.save();ctx.translate(cx,cy);
+    ctx.beginPath();
+    ctx.ellipse(0,0,rx,ry,0,0,Math.PI*2);
+    ctx.setLineDash([6*devicePixelRatio,10*devicePixelRatio]);
+    ctx.lineDashOffset=-phase*20*devicePixelRatio;
+    ctx.strokeStyle=`hsla(190,90%,65%,${0.12+0.3*inten*(1-Math.abs(k-0.5))})`;
+    ctx.lineWidth=2*devicePixelRatio;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+  // poles: outflow up and down at same level as center
+  const pl=0.5+0.5*inten;
+  for(const s of[-1,1]){
+    const g=ctx.createLinearGradient(cx,cy,cx,cy+s*R*1.9);
+    g.addColorStop(0,`rgba(255,90,200,${0.5*pl})`);
+    g.addColorStop(1,'rgba(255,90,200,0)');
+    ctx.strokeStyle=g;ctx.lineWidth=4*devicePixelRatio;
+    ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx,cy+s*R*1.9);ctx.stroke();
+  }
+}
+
+function centerFlower(cx,cy,r,inten,t){
+  if(inten<0.05)return;
+  ctx.save();ctx.translate(cx,cy);ctx.rotate(t*0.3);
+  for(let i=0;i<8;i++){
+    ctx.rotate(Math.PI/4);
+    ctx.beginPath();
+    ctx.ellipse(r*0.5,0,r*0.5,r*0.2,0,0,Math.PI*2);
+    ctx.strokeStyle=`hsla(50,90%,70%,${0.15+0.5*inten})`;
+    ctx.lineWidth=1.5*devicePixelRatio;ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function fieldArcs(cy,t,inten){
+  for(let i=1;i<=4;i++){
+    const amp=P(0.03)*i;
+    for(const s of[-1,1]){
+      ctx.beginPath();
+      ctx.moveTo(P(0.16),cy);
+      ctx.quadraticCurveTo(P(0.5),cy+s*amp,P(0.84),cy);
+      ctx.setLineDash([8*devicePixelRatio,12*devicePixelRatio]);
+      ctx.lineDashOffset=(t*40*s)%20*devicePixelRatio;
+      ctx.strokeStyle=`rgba(120,170,255,${0.15+0.2*inten})`;
+      ctx.lineWidth=1.6*devicePixelRatio;ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+}
+
+function loop(){
+  T+=1/60;
+  if(hold)energy=Math.min(100,energy+1.2);else energy=Math.max(35,energy-0.25);
+  const inten=(energy-35)/65;
+  const overload=energy>75?1:0;
+  document.getElementById('info').textContent='ENERGIA '+Math.round(energy)+'%'+(overload?' - ROZLADUN':'');
+  ctx.fillStyle='rgba(0,0,5,0.28)';ctx.fillRect(0,0,W,H);
+  const cy=CY(),cxm=P(0.5),R=P(0.11);
+
+  // green side outflows
+  for(const [fx,s] of [[P(0.05),1],[P(0.95),-1]]){
+    for(let j=0;j<3;j++){
+      ctx.strokeStyle=`rgba(60,255,140,${0.25-0.05*j})`;
+      ctx.lineWidth=2*devicePixelRatio;
+      ctx.beginPath();ctx.moveTo(fx,cy-j*P(0.05));ctx.lineTo(fx+s*P(0.05),cy-j*P(0.05)-P(0.02)*j);ctx.stroke();
+    }
+  }
+
+  fieldArcs(cy,T,inten);
+  toroid(cxm,cy,R,T,0.3+0.7*inten);
+  centerFlower(cxm,cy,P(0.035),0.2+0.8*inten,T);
+
+  braid(P(0.16),P(0.46),cy,-1,T,P(0.045));
+  braid(P(0.54),P(0.84),cy,1,T,P(0.045));
+  axis(cy);
+
+  const glow=overload?0.6*Math.abs(Math.sin(T*2)):0.2*inten;
+  symbol(cxm,cy,P(0.055),inten*2.2+0.3,glow);
+
+  petalFlower(P(0.12),cy,R0,T*0.7,52);
+  petalFlower(P(0.88),cy,R0,-T*0.7,52);
+
+  // collision core
+  const cg=0.5+0.5*Math.sin(T*4);
+  const gr=ctx.createRadialGradient(cxm,cy,0,cxm,cy,P(0.07));
+  gr.addColorStop(0,`rgba(255,255,255,${0.3+0.3*inten+0.2*cg*inten})`);
+  gr.addColorStop(1,'rgba(255,255,255,0)');
+  ctx.fillStyle=gr;ctx.beginPath();ctx.arc(cxm,cy,P(0.07),0,Math.PI*2);ctx.fill();
+
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

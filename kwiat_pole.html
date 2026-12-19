@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>201 MIX — Symbol z hexagonami</title>
+<style>
+  html,body{margin:0;padding:0;background:#000;overflow:hidden;height:100%;}
+  canvas{display:block;touch-action:none;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W,H,CX,CY;
+function resize(){W=cv.width=innerWidth;H=cv.height=innerHeight;CX=W/2;CY=H/2;}
+resize();addEventListener('resize',resize);
+
+let t=0, energy=0.35, touch=0;
+addEventListener('pointerdown',()=>touch=1);
+addEventListener('pointerup',()=>touch=0);
+addEventListener('pointermove',e=>{if(e.pressure>0)touch=1;});
+
+// kwiaty
+const flowers=[
+ {x:0, dir:1, petals:6, spin:0.35},
+ {x:1, dir:-1, petals:6, spin:-0.35}
+];
+function flowerPos(i){return {x: i===0? W*0.14 : W*0.86, y:CY};}
+
+function drawFlower(f){
+  const p=flowerPos(f===flowers[0]?0:1);
+  const R=Math.min(W,H)*0.10;
+  ctx.save();ctx.translate(p.x,p.y);
+  // okrag wokol
+  ctx.strokeStyle='rgba(230,210,90,0.55)';ctx.lineWidth=2;
+  ctx.beginPath();ctx.arc(0,0,R*1.12,0,Math.PI*2);ctx.stroke();
+  // platki
+  for(let k=0;k<f.petals*2;k++){
+    const a=f.spin*t*f.dir + k*Math.PI/f.petals;
+    ctx.save();ctx.rotate(a);
+    const grd=ctx.createLinearGradient(0,0,R,0);
+    grd.addColorStop(0,'rgba(255,235,120,0.9)');
+    grd.addColorStop(1,'rgba(200,170,40,0.15)');
+    ctx.strokeStyle=grd;ctx.lineWidth=2.5;
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.quadraticCurveTo(R*0.55,-R*0.28,R,0);
+    ctx.quadraticCurveTo(R*0.55,R*0.28,0,0);
+    ctx.stroke();ctx.restore();
+  }
+  // rdzen
+  const core=ctx.createRadialGradient(0,0,0,0,0,R*0.22+energy*6);
+  core.addColorStop(0,'rgba(255,250,200,0.95)');
+  core.addColorStop(1,'rgba(255,220,80,0)');
+  ctx.fillStyle=core;ctx.beginPath();ctx.arc(0,0,R*0.22+energy*6,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+}
+
+// warkocze: pasma z kwiatow do srodka
+function braid(side){
+  // side 0 = lewy, 1 = prawy
+  const f=flowerPos(side);
+  const fx=f.x, sx=CX, dir=(side===0)?1:-1;
+  const bands=3, spread=Math.min(W,H)*0.09;
+  for(let b=0;b<bands;b++){
+    const off=(b-(bands-1)/2)*spread;
+    ctx.strokeStyle='rgba(110,150,255,'+(0.35+0.25*Math.sin(t*1.5+b*2.1)).toFixed(3)+')';
+    ctx.lineWidth=1.6;
+    ctx.beginPath();
+    const steps=60;
+    for(let s=0;s<=steps;s++){
+      const u=s/steps;
+      const x=fx+dir*(sx-fx)*u;
+      const phase=t*2.2*dir + b*Math.PI*0.66;
+      const y=CY + off*(1-u*0.75) + Math.sin(u*Math.PI*3+phase)*spread*0.32*(1-u*0.5);
+      s===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+}
+
+// czerwona os
+function axis(){
+  const f0=flowerPos(0), f1=flowerPos(1);
+  ctx.strokeStyle='rgba(255,60,50,'+(0.55+0.25*Math.sin(t*3)+energy*0.2).toFixed(3)+')';
+  ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(f0.x,CY);ctx.lineTo(f1.x,CY);ctx.stroke();
+}
+
+// hexagon helper
+function hexPath(x,y,r,rot){
+  ctx.beginPath();
+  for(let i=0;i<6;i++){
+    const a=rot+i*Math.PI/3;
+    const px=x+r*Math.cos(a),py=y+r*Math.sin(a);
+    i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);
+  }
+  ctx.closePath();
+}
+
+// SYMBOL: dwa hexagony + rombowa gwiazda, obrot zalezny od energii
+function symbol(){
+  const base=Math.min(W,H);
+  const rH=base*0.075;           // promien hexagonow
+  const rS=base*0.11;            // ramie gwiazdy
+  const rot=t*(0.4+energy*2.2);  // szybkosc obrotu zalezy od energii
+  const reg = Math.max(0,energy-0.75)/0.25; // poziom przeciazenia 0..1
+
+  ctx.save();ctx.translate(CX,CY);
+
+  // hexagony jako bezpieczniki: im wyzsza energia tym bardziej swieca i berla nadmiar
+  const hexGlow=0.30+energy*0.35+reg*0.35;
+  ctx.lineWidth=2.2;
+  ctx.strokeStyle='rgba(180,200,215,'+hexGlow.toFixed(3)+')';
+  hexPath(-rH*0.72,0,rH,rot*0.5);ctx.stroke();
+  hexPath(rH*0.72,0,rH,rot*0.5);ctx.stroke();
+  // wewnetrzne hexagony (warstwa regulacji)
+  ctx.strokeStyle='rgba(180,200,215,'+(hexGlow*0.5).toFixed(3)+')';
+  hexPath(-rH*0.72,0,rH*0.55,-rot*0.5);ctx.stroke();
+  hexPath(rH*0.72,0,rH*0.55,-rot*0.5);ctx.stroke();
+  // lacznik miedzy hexagonami - przeplyw nadmiaru
+  ctx.strokeStyle='rgba(200,220,235,'+(0.2+reg*0.5).toFixed(3)+')';
+  ctx.beginPath();ctx.moveTo(-rH*0.72+rH,0);ctx.lineTo(rH*0.72-rH,0);ctx.stroke();
+
+  // gwiazda rombowa - obraca sie calym symbolem
+  ctx.save();ctx.rotate(rot);
+  ctx.lineWidth=2.4;
+  for(let k=0;k<4;k++){
+    ctx.save();ctx.rotate(k*Math.PI/2);
+    const g=ctx.createLinearGradient(0,0,0,-rS);
+    g.addColorStop(0,'rgba(200,215,230,'+(0.5+energy*0.4).toFixed(3)+')');
+    g.addColorStop(1,'rgba(200,215,230,0.08)');
+    ctx.strokeStyle=g;
+    ctx.beginPath();
+    ctx.moveTo(-rS*0.22,-rS*0.28);
+    ctx.lineTo(0,-rS);
+    ctx.lineTo(rS*0.22,-rS*0.28);
+    ctx.lineTo(0,0);
+    ctx.closePath();ctx.stroke();
+    ctx.restore();
+  }
+  // jadro gwiazdy
+  const jg=ctx.createRadialGradient(0,0,0,0,0,rS*0.3+energy*8);
+  jg.addColorStop(0,'rgba(255,255,240,'+(0.5+energy*0.5)+')');
+  jg.addColorStop(1,'rgba(200,215,230,0)');
+  ctx.fillStyle=jg;ctx.beginPath();ctx.arc(0,0,rS*0.3+energy*8,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+// output: rozowe strzalki energii gora/dol na poziomie srodka
+function output(){
+  const n=5;
+  for(let k=0;k<n;k++){
+    const off=(k-(n-1)/2)*Math.min(W,H)*0.028;
+    const phase=t*2.5 + k*1.3;
+    const yy=(CY - ((t*90+k*40)% (H*0.35)));
+    const yy2=(CY + ((t*90+k*40)% (H*0.35)));
+    const a=0.35+0.3*Math.sin(phase);
+    ctx.strokeStyle='rgba(255,90,180,'+a.toFixed(3)+')';
+    ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(CX+off*1.6,yy);ctx.lineTo(CX+off*1.6,yy-18);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(CX+off*1.6,yy2);ctx.lineTo(CX+off*1.6,yy2+18);ctx.stroke()
