@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>4D Pixel Solar System</title>
+<style>
+body{margin:0;background:#05060a;color:#d6dae4;font:14px/1.45 system-ui,sans-serif}
+main{max-width:540px;margin:0 auto;padding:12px}
+h1{font-size:18px;margin:0 0 8px}
+canvas{display:block;width:100%;aspect-ratio:1;image-rendering:pixelated;touch-action:manipulation;border-radius:8px;background:#000}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-top:10px}
+label{display:block;font-size:12px;color:#b8c0d0}
+label span{display:block;margin-bottom:2px}
+input[type=range]{width:100%}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{font:inherit;color:inherit;background:#1b1f2b;border:1px solid #394055;border-radius:8px;padding:7px 12px;cursor:pointer}
+button.active{background:#2c3650;border-color:#6f86c4}
+#date{margin-top:8px;font-variant-numeric:tabular-nums;color:#aab2c4}
+#info{margin-top:10px;min-height:4.8em;font-variant-numeric:tabular-nums;background:#0d1018;border:1px solid #222838;border-radius:8px;padding:8px 10px}
+small{display:block;margin-top:10px;color:#8a90a0}
+</style>
+</head>
+<body>
+<main>
+  <h1>4D Pixel Solar System (xw · yw · zw)</h1>
+  <canvas id="c" width="360" height="360" aria-label="4D solar system simulation"></canvas>
+  <div id="date"></div>
+
+  <div class="row">
+    <button id="pause">Pause</button>
+    <button id="now">Today</button>
+    <button id="modeBtn" class="active">Field: 4D Accel (R,G=dir, B=|a|)</button>
+    <button id="reset4d">Reset 4D</button>
+  </div>
+
+  <div class="grid">
+    <label><span id="al"></span><input id="amp" type="range" min="1" max="20" step="0.5" value="3"></label>
+    <label><span id="sl"></span><input id="spd" type="range" min="-100" max="100" value="45"></label>
+    <label><span id="wl"></span><input id="wSlice" type="range" min="-15" max="15" step="0.25" value="0"></label>
+    <label><span id="xwl"></span><input id="rotXW" type="range" min="-180" max="180" step="1" value="0"></label>
+    <label><span id="ywl"></span><input id="rotYW" type="range" min="-180" max="180" step="1" value="0"></label>
+    <label><span id="zwl"></span><input id="rotZW" type="range" min="-180" max="180" step="1" value="0"></label>
+  </div>
+
+  <div id="info">Tap a planet or any spot to inspect 4D coordinates, acceleration, and RGB.</div>
+  <small>
+    4D projection: bodies have (x, y, z=0, w=wOffset·sin(phase)) rotated across xw, yw, and zw planes before perspective projection onto the screen.
+    In 4D Accel mode, R and G encode acceleration (ax, ay) around 128, and B encodes log-scaled 4D acceleration magnitude |a₄| without hard 255 clipping.
+  </small>
+</main>
+
+<script>
+// name, a (AU), e, mean long J2000, perihelion long, period (days), mass/Sun, rgb, radius, wAmp
+const P = [
+  ["Mercury", 0.3871, 0.2056, 252.25, 77.46, 87.969, 1.66e-7, [170,160,150], 2.5, 0.2],
+  ["Venus",   0.7233, 0.0068, 181.98, 131.60, 224.701, 2.45e-6, [235,200,130], 3.5, 0.4],
+  ["Earth",   1.0000, 0.0167, 100.46, 102.94, 365.256, 3.00e-6, [80,150,255],  3.5, 0.6],
+  ["Mars",    1.5237, 0.0934, -4.55,  -23.94, 686.98,  3.23e-7, [230,100,60],  3.0, 0.9],
+  ["Jupiter", 5.2029, 0.0484, 34.40,  14.73,  4332.59, 9.55e-4, [215,170,125], 6.0, 2.0],
+  ["Saturn",  9.5367, 0.0539, 49.95,  92.60,  10759.2, 2.86e-4, [225,205,140], 5.0, 3.2],
+  ["Uranus",  19.189, 0.0473, 313.24, 170.95, 30688.5, 4.37e-5, [130,220,225], 4.5, 5.0],
+  ["Neptune", 30.070, 0.0086, -55.12, 44.96,  60182,   5.15e-5, [80,110,240],  4.5, 7.0]
+];
+
+const $ = id => document.getElementById(id);
+const cv = $("c"), g = cv.getContext("2d", { willReadFrequently: true });
+const W = 360, C = 180, R_MAX = 165, AM = 31, D = Math.PI / 180, J2000 = Date.UTC(2000, 0, 1, 12);
+const F = 90;
+const off = document.createElement("canvas");
+off.width = off.height = F;
+const og = off.getContext("2d");
+const img = og.createImageData(F, F);
+const rawBuf = new Float32Array(F * F * 3);
+
+const sc = au => R_MAX * Math.sqrt(au / AM);
+const today = () => (Date.now() - J2000) / 864e5;
+
+let t = today(), running = true, last = 0, pick = null, accelMode = true, shown = [];
+
+// Rotate a 4D vector [x, y, z, w] in planes xw, yw, zw
+function rot4D([x, y, z, w], axw, ayw, azw) {
+  let c, s, nx, ny, nz, nw;
+
+  // XW rotation
+  c = Math.cos(axw); s = Math.sin(axw);
+  nx = x * c - w * s; nw = x * s + w * c;
+  x = nx; w = nw;
+
+  // YW rotation
+  c = Math.cos(ayw); s = Math.sin(ayw);
+  ny = y * c - w * s; nw = y * s + w * c;
+  y = ny; w = nw;
+
+  // ZW rotation
+  c = Math.cos(azw); s = Math.sin(azw);
+  nz = z * c - w * s; nw = z * s + w * c;
+  z = nz; w = nw;
+
+  return [x, y, z, w];
+}
+
+// Perspective project 4D AU coords -> 2D screen coords
+function project4D([x, y, z, w], wOffset, rotAngles) {
+  const v4 = rot4D([x, y, z, w + wOffset], rotAngles.xw, rotAngles.yw, rotAngles.zw);
+  const d4 = 48; // 4D camera distance in AU-equivalent units
+  const denom = Math.max(8, d4 - v4[3]);
+  const persp = d4 / denom;
+  const r2d = Math.max(Math.hypot(v4[0], v4[1]), 1e-6);
+  const squeezed = sc(r2d * persp);
+  const k = squeezed / r2d;
+  return {
+    v4,
+    xy: [C + v4[0] * k, C - v4[1] * k],
+    persp
+  };
+}
+
+function planet4D(p, tDays, wOffset, rotAngles) {
+  const [, a, e, L, peri, T, , , , wAmp] = p;
+  const M = ((L - peri) * D + 2 * Math.PI * tDays / T) % (2 * Math.PI);
+  let E = M;
+  for (let i = 0; i < 6; i++) {
+    E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+  }
+  const x = a * (Math.cos(E) - e);
+  const y = a * Math.sqrt(1 - e * e) * Math.sin(E);
+  const cw = Math.cos(peri * D), sw = Math.sin(peri * D);
+  const px = x * cw - y * sw;
+  const py = x * sw + y * cw;
+  const wBody = wAmp * Math.sin(E + peri * D);
+  const proj = project4D([px, py, 0, wBody], wOffset, rotAngles);
+  return {
+    au: [px, py, 0, wBody],
+    v4: proj.v4,
+    xy: proj.xy,
+    r: Math.hypot(px, py),
+    persp: proj.persp
+  };
+}
+
+// 4D acceleration vector from Sun + planets at a point in AU (with z=0, w=wSlice)
+function accel4D(x, y, z, w, rotAngles, bodies) {
+  const invRot = rot4D(rot4D(rot4D([x, y, z, 0], 0, 0, -rotAngles.zw), 0, -rotAngles.yw, 0), -rotAngles.xw, 0, 0);
+  invRot[3] += w;
+  let ax = 0, ay = 0, az = 0, aw = 0;
+
+  // Sun at origin (mu_sun = 1 in scaled units)
+  const [sx, sy, sz, sw] = invRot;
+  const rSun = Math.max(Math.hypot(sx, sy, sz, sw), 0.15);
+  const gSun = 1 / (rSun * rSun * rSun);
+  ax += -sx * gSun;
+  ay += -sy * gSun;
+  az += -sz * gSun;
+  aw += -sw * gSun;
+
+  // Planets
+  for (let i = 0; i < bodies.length; i++) {
+    const mu = P[i][6] * 800; // boosted slightly so planetary wells are readable in 4D
+    const b = bodies[i].au;
+    const dx = b[0] - sx;
+    const dy = 

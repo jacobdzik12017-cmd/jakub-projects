@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dark Matter Galaxy — Alive</title>
+<style>
+body{margin:0;background:#05060a;color:#d6dae4;font:14px/1.45 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:12px}
+h1{font-size:19px;margin:0} p{color:#9aa3b5;font-size:12px;margin:4px 0 8px}
+canvas{display:block;width:100%;aspect-ratio:1;image-rendering:pixelated;border-radius:10px;background:#000;touch-action:none}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{font:inherit;color:inherit;background:#1b1f2b;border:1px solid #394055;border-radius:8px;padding:7px 12px;cursor:pointer}
+button.active{background:#2c3650;border-color:#6f86c4}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-top:10px}
+label{font-size:12px;color:#b8c0d0} label span{display:block} input{width:100%}
+#info{margin-top:10px;white-space:pre-wrap;background:#0d1018;border:1px solid #222838;border-radius:8px;padding:8px 10px;min-height:6em}
+.legend{font-size:12px;color:#aab2c4;margin-top:8px} .sw{display:inline-block;width:10px;height:10px;border-radius:3px}
+</style>
+</head>
+<body><main>
+<h1>Milky Way, top-down</h1>
+<p>Approx / model, not measured. R = star density, G = dark matter share, B = orbital speed.</p>
+<canvas id="c" width="360" height="360"></canvas>
+<div id="scale" style="margin-top:8px"></div>
+<div class="row">
+<button id="play">Pause</button><button id="rev">Reverse</button>
+<button id="dm" class="active">Dark Matter: ON</button>
+<button id="alive" class="active">Alive: ON</button>
+<button id="low">Low Power: OFF</button>
+<button id="toSun">Zoom to Solar System</button>
+<button id="toGal">Back to Galaxy</button>
+</div>
+<div class="grid">
+<label><span id="al"></span><input id="amp" type="range" min="1" max="20" step="0.5" value="3"></label>
+<label><span id="sl"></span><input id="spd" type="range" min="0" max="100" value="45"></label>
+<label><span id="zl"></span><input id="zoom" type="range" min="0" max="100" value="0"></label>
+<label><span id="tl"></span><input id="time" type="range" min="-500" max="500" value="0"></label>
+</div>
+<div id="info">Tap anywhere to read that spot.</div>
+<div class="legend"><b>Legend:</b> <span class="sw" style="background:#f55"></span> R star density &nbsp; <span class="sw" style="background:#5f5"></span> G DM share &nbsp; <span class="sw" style="background:#55f"></span> B speed<br>
+Drag to pan. Pinch / wheel to zoom. Tap to read. v_total = sqrt(v_bulge²+v_disk²+v_DM²)</div>
+</main>
+<script>
+// ---- MODEL CONSTANTS (locked, auditable) ----
+const RS=20, C_NFW=12, MDM_TOT=1e12, RD=3, G=4.3009e-6; // G in kpc*(km/s)^2/Msun
+const SUN_R=8.2, SUN_V_NOTE="Sun r=8.2 kpc";
+const $=id=>document.getElementById(id);
+const cv=$("c"), g=cv.getContext("2d",{willReadFrequently:true});
+const W=360,C=180,D=Math.PI/180;
+let tMyr=0, running=true, dir=1, dmOn=true, alive=true, lowPower=false;
+let viewW=60, cx=0, cy=0, pick=null, glide=null, lastField=0, fieldRes=90;
+let stars=[], gas=[];
+// NFW enclosed mass fraction
+function nfwFrac(r){ const x=r/RS; const num=Math.log(1+x)-x/(1+x); const den=Math.log(1+C_NFW)-C_NFW/(1+C_NFW); return Math.max(0,Math.min(1,num/den)); }
+// Hernquist bulge: M_b=1.5e10, a=0.6 kpc ; Disk: M_d=5e10, rd=3
+function masses(r){
+  const mDM=MDM_TOT*nfwFrac(r);
+  const mBulge=1.5e10*(r*r)/((r+0.6)*(r+0.6));
+  const mDisk=5e10*(1-Math.exp(-r/RD)*(1+r/RD));
+  return {mDM,mBulge,mDisk,mBar:mBulge+mDisk};
+}
+function vels(r){
+  const m=masses(r); const rr=Math.max(r,0.05);
+  const vDM=dmOn?Math.sqrt(G*m.mDM/rr):0;
+  const vB=Math.sqrt(G*m.mBulge/rr), vD=Math.sqrt(G*m.mDisk/rr);
+  const vT=Math.sqrt(vB*vB+vD*vD+vDM*vDM);
+  return {vB,vD,vDM,vT,m};
+}
+function density(r,ang){
+  const bulge=2.2*Math.exp(-r*r/1.2);
+  const disk=Math.exp(-r/RD);
+  // 4 log spiral arms, pitch 12deg
+  let arm=0; for(let k=0;k<4;k++){ let d=Math.abs(((ang - Math.log(Math.max(r,0.6)/0.6)/Math.tan(12*D) - k*Math.PI/2 + Math.PI*3)%(Math.PI*2))-Math.PI); arm+=Math.exp(-d*d*6); }
+  return Math.min(1, bulge + disk*(0.35+0.65*arm/1.2));
+}
+function hash(x,y){ let n=Math.sin(x*127.1+y*311.7)*43758.5453; return n-Math.floor(n); }
+// field buffer adaptive
+const off=document.createElement("canvas"); const og=off.getContext("2d");
+function targetRes(){ if(lowPower) return 120; if(viewW>20) return 90; if(viewW>5) return 140; if(viewW>1) return 200; return 240; }
+function buildField(amp){
+  const F=targetRes(); fieldRes=F; off.width=off.height=F;
+  const img=og.createImageData(F,F), d=img.data;
+  const half=viewW/2;
+  for(let j=0;j<F;j++) for(let i=0;i<F;i++){
+    const wx=cx-half+(i+0.5)*(viewW/F), wy=cy+half-(j+0.5)*(viewW/F);
+    const r=Math.hypot(wx,wy), ang=Math.atan2(wy,wx);
+    const dens=density(r,ang), v=vels(r), m=v.m;
+    const share=m.mDM/(m.mDM+m.mBar+1e-9);
+    // procedural filament: cheap hash grain, only if alive & not low power
+    let grain=0; if(alive && !lowPower) grain=(hash(i*0.7,j*0.7)-0.5)*0.12;
+    let R=Math.min(1,dens*(0.9+grain)), Gc=Math.min(1,share), B=Math.min(1,v.vT/260);
+    // tone-map, no hard clip
+    const tone=v=>255*(Math.log1p(8*Math.max(0,v*amp))/Math.log1p(8*(1+v*amp*0.25)));
+    const n=(j*F+i)*4; d[n]=tone(R); d[n+1]=tone(Gc); d[n+2]=tone(B); d[n+3]=255;
+  }
+  og.putImageData(img,0,0);
+}
+function makeStars(){
+  const N=lowPower?700:1600; stars=[];
+  for(let i=0;i<N;i++){
+    // exponential disk sampling
+    const r=-RD*Math.log(1-Math.random()*0.98)+0.2;
+    const a=Math.random()*Math.PI*2;
+    stars.push({r,a,ph:Math.random()*6.28,tw:0.4+Math.random()*0.6,sz:Math.random()<0.08?2:1});
+  }
+  gas=[{r:6,a:0.5,rad:4},{r:11,a:2.5,rad:5},{r:15,a:4,rad:6}];
+}
+makeStars();
+function speedMyr(){ const v=+$("spd").value; return v===0?0:Math.pow(10,v/33.3-1)*dir; } // ~0.05..5 Myr/s
+function toScreen(wx,wy){ return [C+(wx-cx)/viewW*W, C-(wy-cy)/viewW*W]; }
+function draw(){
+  const amp=+$("amp").value;
+  const now=performance.now();
+  if(now-lastField>250){ buildField(amp); lastField=now; }
+  g.imageSmoothingEnabled=false; g.fillStyle="#000"; g.fillRect(0,0,W,W);
+  // galaxy field only when not deep zoom; crossfade 0.05-0.5 kpc
+  const galAlpha=viewW>0.5?1:viewW<0.05?0:(viewW-0.05)/0.45;
+  if(galAlpha>0){ g.globalAlpha=galAlpha; g.drawImage(off,0,0,W,W); g.globalAlpha=1; }
+  // stars — differential rotation omega=v/r, v in km/s -> rad/Myr: omega = v / (r*977.8) approx (1 km/s = 1.022 pc/Myr)
+  const t=tMyr;
+  for(const s of stars){
+    const v=vels(s.r).vT; const om=v/(s.r*977.8); const a=s.a+om*t;
+    const wx=s.r*Math.cos(a), wy=s.r*Math.sin(a);
+    if(Math.abs(wx-cx)>viewW/2||Math.abs(wy-cy)>viewW/2) continue;
+    const [x,y]=toScreen(wx,wy);
+    let br=1; if(alive && !lowPower && s.tw>0.9) br=0.6+0.4*Math.sin(t*3+s.ph);
+    g.fillStyle=`rgba(255,255,255,${(0.35+0.65*s.tw)*br})`;
+    g.fillRect(x,y,s.sz,s.sz);
+  }
+  // gas blobs
+  if(alive && !lowPower){
+    for(const gb of gas){ const v=vels(gb.r).vT; const om=v/(gb.r*977.8); const a=gb.a+om*t;
+      const [x,y]=toScreen(gb.r*Math.cos(a),gb.r*Math.sin(a));
+      g.fillStyle="rgba(120,80,255,0.08)"; g.beginPath(); g.arc(x,y,gb.rad/viewW*W*0.4,0,7); g.fill();
+    }
+  }
+  // local solar system layer when deep zoom
+  if(viewW<0.5){
+    const sunA=vels(SUN_R).vT/(SUN_R*977.8)*t;
+    const sx=SUN_R*Math.cos(sunA), sy=SUN_R*Math.sin(sunA);
+    // if camera is near Sun, draw local layer centred on Sun
+    const [scx,scy]=toScreen(sx,sy);
+    const localA=viewW<0.05?1:(0.5-viewW)/0.45;
+    g.globalAlpha=localA;
+    // AU rings: 1 kpc = 206265000 AU, viewW in kpc -> AU
+    const auList=[[0.39,"Mercury"],[0.72,"Venus"],[1,"Earth"],[1.52,"Mars"],[5.2,"Jupiter"],[9.54,"Saturn"],[19.19,"Uranus"],[30.07,"Neptune"]];
+    g.strokeStyle="rgba(180,200,255,0.35)"; g.lineWidth=1;
+    for(const [au] of auList){ const rad=au/206265000/viewW*W; if(rad<2||rad>400) continue; g.beginPath(); g.arc(scx,scy,rad,0,7); g.stroke(); }
+    // planets: angle ~ t_days scaled — use tMyr mapped fast for visibility
+    const tt=tMyr*200;
+    auList.forEach(([au,name],i)=>{ const per=Math.pow(au,1.5); const ang=tt/per*0.5+i; const rad=au/206265000/viewW*W; if(rad<2||rad>400) return; g.fillStyle="#cfe0ff"; g.beginPath(); g.arc(scx+Math.cos(ang)*rad,scy+Math.sin(ang)*rad,2,0,7); g.fill(); });
+    // Sun pulsing
+    const pulse=alive?1+0.15*Math.sin(t*4):1;
+    g.fillStyle="rgb(255,214,90)"; g.beginPath(); g.arc(scx,scy,5*pulse,0,7); g.fill();
+    g.fillStyle="#ffe27a"; g.font="12px system-ui"; g.fillText("Sun",scx+8,scy-6);
+    g.globalAlpha=1;
+  } else {
+    // Sun marker at galaxy scale
+    const v=vels(SUN_R).vT, om=v/(SUN_R*977.8); const a=om*t;
+    const [x,y]=toScreen(SUN_R*Math.cos(a),SUN_R*Math.sin(a));
+    const pulse=alive?1+0.15*Math.sin(t*4):1;
+    g.fillStyle="rgb(255,214,90)"; g.beginPath(); g.arc(x,y,4*pulse,0,7); g.fill();
+    g.fillStyle="#ffe27a"; g.font="12px system-ui"; g.fillText("Sun",x+7,y-5);
+  }
+  // scale + labels
+  const auW=viewW*206265000;
+  $("scale").textContent=`View width: ${viewW>=1?viewW.toFixed(2)+" kpc":(viewW*1000).toFixed(1)+" pc"} / ${auW>=1e6?auW.toFixed(0)+" AU":auW.toFixed(0)+" AU"}  •  Time: ${tMyr.toFixed(1)} Myr`;
+  $("al").textContent="Amplify: ×"+amp.toFixed(1);
+  $("sl").textContent="Speed: "+Math.abs(speedMyr()).toFixed(2)+" Myr/s "+(dir<0?"◀":"▶");
+  $("zl").textContent="Zoom: view "+(viewW>=1?viewW.toFixed(2)+" kpc":(viewW*1000).toFixed(0)+" pc");
+  $("tl").textContent="Time: "+tMyr.toFixed(0)+" Myr";
+  report();
+}
+function report(){
+  if(!pick) return;
+  const px=Math.min(W-1,Math.max(0,pick.x)), py=Math.min(W-1,Math.max(0,pick.y));
+  const wx=cx-viewW/2+px/W*viewW, wy=cy+viewW/2-py/W*viewW;
+  const r=Math.hypot(wx,wy), v=vels(r), m=v.m;
+  const share=m.mDM/(m.mDM+m.mBar)*100;
+  const vOff=Math.sqrt(v.vB*v.vB+v.vD*v.vD);
+  const check=Math.sqrt(v.vB*v.vB+v.vD*v.vD+v.vDM*v.vDM);
+  const dens=density(r,Math.atan2(wy,wx));
+  const disp=g.getImageData(px,py,1,1).data;
+  $("info").textContent=
+`r = ${r.toFixed(2)} kpc  •  star density = ${dens.toFixed(3)}
+DM share = ${share.toFixed(1)}%
+v_bulge = ${v.vB.toFixed(1)} km/s
+v_disk  = ${v.vD.toFixed(1)} km/s
+v_DM    = ${v.vDM.toFixed(1)} km/s  (${dmOn?"ON":"OFF"})
+v_total = ${v.vT.toFixed(1)} km/s
+v_total DM OFF = ${vOff.toFixed(1)} km/s
+Quadrature check: sqrt(${v.vB.toFixed(1)}²+${v.vD.toFixed(1)}²+${v.vDM.toFixed(1)}²) = ${check.toFixed(1)}  residual ${(check-v.vT).toFixed(2)}
+M_DM(<r) = ${(m.mDM/1e9).toFixed(2)}e9 Msun
+M_baryon(<r) = ${(m.mBar/1e9).toFixed(2)}e9 Msun
+M_total(<r) = ${((m.mDM+m.mBar)/1e9).toFixed(2)}e9 Msun
+Displayed RGB(${disp[0]}, ${disp[1]}, ${disp[2]})
+Note: at deep zoom, R/G/B are galactic model at r~8.2 kpc. Local AU layer is positional only.`;
+}
+let down=null;
+cv.addEventListener("pointerdown",e=>{ down={x:e.clientX,y:e.clientY,cx,cy,moved:false}; glide=null; });
+cv.addEventListener("pointermove",e=>{ if(!down) return; const dx=e.clientX-down.x, dy=e.clientY-down.y; if(Math.abs(dx)+Math.abs(dy)>4) down.moved=true; cx=down.cx-dx/W*viewW; cy=down.cy+dy/W*viewW; draw(); });
+cv.addEventListener("pointerup",e=>{ if(!down) return; const m=down.moved; down=null; if(m) return; const b=cv.getBoundingClientRect(); pick={x:Math.floor((e.clientX-b.left)*W/b.width), y:Math.floor((e.clientY-b.top)*W/b.height)}; draw(); });
+cv.addEventListener("wheel",e=>{ e.preventDefault(); viewW=Math.max(0.001,Math.min(60,viewW*(e.deltaY<0?0.85:1.18))); $("zoom").value=100*(Math.log(60)-Math.log(viewW))/(Math.log(60)-Math.log(0.001)); draw(); },{passive:false});
+$("zoom").oninput=()=>{ const f=+$("zoom").value/100; viewW=Math.exp(Math.log(60)-f*(Math.log(60)-Math.log(0.001))); draw(); };
+$("time").oninput=()=>{ tMyr=+$("time").value; draw(); };
+$("play").onclick=()=>{ running=!running; $("play").textContent=running?"Pause":"Play"; };
+$("rev").onclick=()=>{ dir*=-1; draw(); };
+$("dm").onclick=()=>{ dmOn=!dmOn; $("dm").textContent="Dark Matter: "+(dmOn?"ON":"OFF"); $("dm").classList.toggle("active",dmOn); draw(); };
+$("alive").onclick=()=>{ alive=!alive; $("alive").textContent="Alive: "+(alive?"ON":"OFF"); $("alive").classList.toggle("active",alive); draw(); };
+$("low").onclick=()=>{ lowPower=!lowPower; $("low").textContent="Low Power: "+(lowPower?"ON":"OFF"); $("low").classList.toggle("active",lowPower); makeStars(); draw(); };
+function glideTo(targetW, tx, ty){
+  const sW=viewW, sx=cx, sy=cy, t0=performance.now();
+  glide={sW,tx,ty,sx,sy,t0};
+}
+function stepGlide(){
+  if(!glide) return;
+  const p=Math.min(1,(performance.now()-glide.t0)/1200);
+  const e=p<0.5?2*p*p:1-Math.pow(-2*p+2,2)/2;
+  viewW=Math.exp(Math.log(glide.sW)+e*(Math.log(glide.tx)-Math.log(glide.sW)));
+  // careful: glide.tx is target width, glide.ty is target y — use stored targets
+  cx=glide.sx+e*(glide.txX-glide.sx); cy=glide.sy+e*(glide.ty-glide.sy);
+  if(p>=1) glide=null;
+}
+// fix glide target storage: wrap original
+const _glideTo=glideTo;
+glideTo=(w,tx,ty)=>{ const sW=viewW,sx=cx,sy=cy,t0=performance.now(); glide={sW,sx,sy,txX:tx,ty,t0,targetW:w}; };
+// override step to use targetW
+function stepGlide2(){
+  if(!glide) return;
+  const p=Math.min(1,(performance.now()-glide.t0)/1200);
+  const e=p<0.5?2*p*p:1-Math.pow(-2*p+2,2)/2;
+  viewW=Math.exp(Math.log(glide.sW)+e*(Math.log(glide.targetW)-Math.log(glide.sW)));
+  cx=glide.sx+e*(glide.txX-glide.sx); cy=glide.sy+e*(glide.ty-glide.sy);
+  if(p>=1) glide=null;
+}
+$("toSun").onclick=()=>{ const v=vels(SUN_R).vT, om=v/(SUN_R*977.8); const a=om*tMyr; glideTo(0.001, SUN_R*Math.cos(a), SUN_R*Math.sin(a)); };
+$("toGal").onclick=()=>{ glideTo(60,0,0); };
+["amp","spd"].forEach(id=>{ $(id).oninput=draw; });
+let last=0;
+function loop(ms){
+  const dt=Math.min(0.1,(ms-last)/1000); last=ms;
+  if(running && ms-last>0){ tMyr+=speedMyr()*dt; $("time").value=Math.max(-500,Math.min(500,tMyr)); }
+  stepGlide2(); draw(); requestAnimationFrame(loop);
+}
+draw(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>
