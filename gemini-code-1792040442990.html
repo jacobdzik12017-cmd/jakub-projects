@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <title>Mechanical AI Z‑Ω — v0.5 (Fully Audited Cognitive Engine)</title>
+  <style>
+    :root {
+      --brass: #d4af37;
+      --dark: #1a1a1a;
+      --panel: #2b2b2b;
+      --accent: #5a4a2a;
+      --spring: #ff4d4d;
+      --text: #e0e0e0;
+      --log-bg: #0f0f0f;
+      --grid-cell: #333;
+      --grid-active: #ffd700;
+      --curiosity: #4fa5ff;
+      --drum-body: #222;
+      --drum-border: #555;
+    }
+    body {
+      margin: 0; padding: 0; background: var(--dark); color: var(--text);
+      font-family: 'Courier New', monospace; overflow: hidden;
+      display: flex; flex-direction: column; height: 100vh;
+    }
+    header {
+      padding: 10px 16px; border-bottom: 2px solid var(--accent);
+      display: flex; justify-content: space-between; align-items: center;
+      background: var(--panel);
+    }
+    h1 { margin: 0; font-size: 1.1rem; text-transform: uppercase; letter-spacing: 2px; }
+    .status-bar { font-size: 0.75rem; color: #aaa; }
+
+    main { display: flex; flex: 1; overflow: hidden; }
+
+    .left-panel {
+      width: 360px; background: var(--panel); padding: 14px;
+      border-right: 2px solid var(--accent); display: flex;
+      flex-direction: column; gap: 10px; min-width: 360px; overflow-y: auto;
+    }
+    .section-title { color: var(--brass); text-transform: uppercase; font-size: 0.85rem; margin-top: 10px; border-bottom: 1px dashed var(--accent); padding-bottom: 3px; }
+    button {
+      background: transparent; border: 1px solid var(--brass); color: var(--brass);
+      padding: 5px 8px; cursor: pointer; text-transform: uppercase;
+      font-size: 0.7rem; transition: all 0.2s;
+    }
+    button:hover { background: var(--brass); color: var(--dark); }
+    input[type="text"], textarea {
+      background: #111; border: 1px solid #444; color: var(--text); padding: 5px;
+      width: 100%; box-sizing: border-box; font-family: inherit; font-size: 0.75rem;
+    }
+
+    .grid-container {
+      display: grid; grid-template-columns: repeat(8, 22px);
+      grid-template-rows: repeat(8, 22px); gap: 2px; margin-top: 4px; justify-content: center;
+    }
+    .cell { background: var(--grid-cell); cursor: pointer; transition: background 0.1s; }
+    .cell.active { background: var(--grid-active); }
+
+    .drums-view { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+    .drum {
+      width: 46px; height: 64px; background: var(--drum-body); border: 1px solid var(--drum-border);
+      position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      font-weight: bold; color: var(--brass); font-size: 0.6rem;
+    }
+    .drum-bits { font-size: 0.5rem; letter-spacing: 0.5px; color: #aaa; }
+
+    .right-panel { flex: 1; display: flex; flex-direction: column; padding: 14px; gap: 10px; overflow: hidden; }
+    .terminal {
+      flex: 1; background: var(--log-bg); border: 1px solid #333; padding: 8px;
+      overflow-y: auto; font-family: monospace; white-space: pre-wrap; min-height: 180px; font-size: 0.75rem;
+    }
+    .log-line { margin-bottom: 3px; }
+    .cmd { color: var(--brass); }
+    .res { color: #88ff88; }
+    .warn { color: #ffaa00; }
+    .doubt { color: #ffaaaa; }
+    .curious { color: #aaffff; }
+
+    .springs-panel {
+      border: 1px dashed #444; padding: 6px; display: flex; flex-wrap: wrap;
+      gap: 6px; max-height: 110px; overflow-y: auto;
+    }
+    .spring-item { display: flex; align-items: center; gap: 6px; font-size: 0.65rem; }
+    .spring-bar-bg { width: 100px; height: 8px; background: #333; border: 1px solid #555; }
+    .spring-fill { height: 100%; transition: width 0.3s ease; }
+    .pos { background: var(--spring); }
+    .meta-spring { background: var(--curiosity); }
+
+    .controls-row { display: flex; gap: 6px; align-items: center; }
+    .speed-select { background: #111; color: var(--text); border: 1px solid #444; padding: 3px; font-family: inherit; font-size: 0.7rem; }
+
+    footer {
+      padding: 6px 16px; border-top: 2px solid var(--accent); font-size: 0.65rem; color: #666;
+      display: flex; justify-content: space-between;
+    }
+
+    .modal-overlay {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.85); z-index: 1000;
+      display: none; align-items: center; justify-content: center;
+    }
+    .modal {
+      background: var(--panel); border: 2px solid var(--brass); padding: 20px; width: 450px;
+      text-align: center; max-width: 90%;
+    }
+    .modal h2 { margin: 0 0 10px 0; color: var(--brass); font-size: 1rem; }
+    .modal p { color: #ccc; margin-bottom: 12px; line-height: 1.4; font-size: 0.8rem; }
+    .modal input { margin-bottom: 10px; width: 100%; box-sizing: border-box; }
+    .modal button { margin: 4px; padding: 5px 10px; font-size: 0.7rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Z‑Ω MECHANICAL COGNITIVE ENGINE — v0.5</h1>
+    <div class="status-bar" id="statusBar">STATUS: IDLE | TAPE POS: 0</div>
+  </header>
+
+  <main>
+    <div class="left-panel">
+      <div class="section-title">Obserwacja i rysowanie</div>
+      <div class="controls-row" style="flex-wrap: wrap;">
+        <button onclick="presetShape('CIRCLE')">CIRCLE</button>
+        <button onclick="presetShape('SQUARE')">SQUARE</button>
+        <button onclick="presetShape('TRIANGLE')">TRIANGLE</button>
+        <button onclick="presetShape('CROSS')">CROSS</button>
+        <button onclick="presetShape('LINE')">LINE</button>
+        <button onclick="presetShape('STAR')">STAR</button>
+      </div>
+      <div class="grid-container" id="grid"></div>
+      <label style="font-size: 0.7rem;">Nazwa klasy/wzorca:</label>
+      <input type="text" id="patternName" placeholder="np. CIRCLE_A">
+
+      <div class="controls-row" style="flex-wrap: wrap;">
+        <button onclick="observeDraw()" style="flex:1;">OBSERVE DRAW</button>
+        <button onclick="createRadial()" style="flex:1;">RADIAL</button>
+      </div>
+      <button onclick="addNoise(4)">NOISE 4</button>
+
+      <div class="section-title">Kompilator taśmy Zusego</div>
+      <textarea id="tapeScriptInput" rows="4" placeholder="LOAD_PRESET CIRCLE; OBSERVE CIRCLE; REMEMBER CIRCLE; PREDICT; REWARD"></textarea>
+      <div class="controls-row">
+        <button onclick="compileAndLoadTape()" style="flex:1;">KOMPILUJ TAŚMĘ</button>
+        <button onclick="loadDemoTape()" style="flex:1;">DEMO TAPE</button>
+      </div>
+
+      <div class="section-title">Pamięć i sterowanie</div>
+      <button onclick="rememberPattern()">REMEMBER NAME</button>
+      <div class="controls-row">
+        <button onclick="stepMachine()" style="flex:1;">STEP (TAŚMA)</button>
+        <button onclick="runMachine()" style="flex:1;">RUN</button>
+        <button onclick="pauseMachine()" style="flex:1;">PAUSE</button>
+      </div>
+      <div class="controls-row">
+        <span style="font-size:0.7rem;">Tempo:</span>
+        <select class="speed-select" id="speedSelect" onchange="updateSpeed()" style="flex:1;">
+          <option value="600" selected>SLOW (600ms)</option>
+          <option value="300">NORMAL (300ms)</option>
+          <option value="100">FAST (100ms)</option>
+        </select>
+      </div>
+
+      <div class="section-title">Import/Export</div>
+      <div class="controls-row">
+        <button onclick="exportSession()" style="flex:1;">EXPORT JSON</button>
+        <button onclick="importSession()" style="flex:1;">IMPORT JSON</button>
+      </div>
+      <button style="color:#ff5555" onclick="clearMemory()">CLEAR MEMORY</button>
+      
+      <div class="drums-view" id="drumsView"></div>
+    </div>
+
+    <div class="right-panel">
+      <div class="terminal" id="terminal"></div>
+      <div class="springs-panel" id="springsView"></div>
+    </div>
+  </main>
+
+  <!-- Modal dla SEEK MORE DATA -->
+  <div class="modal-overlay" id="seekModal">
+    <div class="modal">
+      <h2>SEEK MORE DATA</h2>
+      <p id="seekReason"></p>
+      <p>Narysuj lub wybierz wzór, który chcesz nazwać, i wpisz etykietę:</p>
+      <input type="text" id="seekLabel" placeholder="Nazwa etykiety">
+      <br>
+      <button onclick="seekConfirm()">UCZYĆ (LABEL + DANE)</button>
+      <button onclick="seekSkip()">ODŁÓŻ (bez uczenia)</button>
+    </div>
+  </div>
+
+  <input type="file" id="importFile" style="display:none;" onchange="handleImportFile(event)">
+
+  <footer>
+    <span>Mechanical Simulation v0.5 — Audited & Corrected Engine</span>
+    <span>Commands: OBSERVE [PRESET], REMEMBER [NAME], PREDICT, REWARD, PUNISH, CORRECT [NAME], RADIAL, NOISE [N], CLEAR, WAIT [MS]</span>
+  </footer>
+
+  <script>
+    const presets = {
+      CIRCLE: [0,0,0,1,1,0,0,0, 0,0,1,1,1,1,0,0, 0,1,1,1,1,1,1,0, 1,1,1,1,1,1,1,1, 1,1,1,1,1,1,1,1, 0,1,1,1,1,1,1,0, 0,0,1,1,1,1,0,0, 0,0,0,1,1,0,0,0],
+      SQUARE: [1,1,1,1,1,1,1,1, 1,0,0,0,0,0,0,1, 1,0,0,0,0,0,0,1, 1,0,0,0,0,0,0,1, 1,0,0,0,0,0,0,1, 1,0,0,0,0,0,0,1, 1,0,0,0,0,0,0,1, 1,1,1,1,1,1,1,1],
+      TRIANGLE: [0,0,0,1,1,0,0,0, 0,0,1,1,1,1,0,0, 0,1,1,1,1,1,1,0, 1,1,1,1,1,1,1,1, 0,0,0,1,1,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0],
+      CROSS: [
+        0,0,0,1,1,0,0,0,
+        0,0,0,1,1,0,0,0,
+        0,0,0,1,1,0,0,0,
+        1,1,1,1,1,1,1,1,
+        1,1,1,1,1,1,1,1,
+        0,0,0,1,1,0,0,0,
+        0,0,0,1,1,0,0,0,
+        0,0,0,1,1,0,0,0
+      ],
+      LINE: [0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 1,1,1,1,1,1,1,1, 1,1,1,1,1,1,1,1, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0],
+      STAR: [0,0,1,0,0,1,0,0, 0,0,0,1,1,0,0,0, 0,1,1,1,1,1,1,0, 1,1,0,1,1,0,1,1, 1,1,0,1,1,0,1,1, 0,1,1,1,1,1,1,0, 0,0,1,1,1,1,0,0, 0,0,1,0,0,1,0,0]
+    };
+
+    const state = {
+      grid: Array(64).fill(0),
+      memory: [],
+      tape: [],
+      tapePos: 0,
+      log: [],
+      running: false,
+      speed: 600,
+      runTimer: null,
+      lastObservationSignature: null,
+      lastPredictionSignature: null,
+      lastPrediction: null,
+      meta: { doubt: 0.0, curiosity: 0 }
+    };
+
+    function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+
+    function log(msg, type = 'info') {
+      const now = new Date().toLocaleTimeString();
+      state.log.push({time: now, msg, type});
+      renderTerminal();
+    }
+
+    function renderTerminal() {
+      const el = document.getElementById('terminal');
+      if (!el) return;
+      el.innerHTML = state.log.slice(-150).map(l => {
+        const prefix = `[${l.time}]`;
+        let cl = 'log-line';
+        if (l.type === 'cmd') cl += ' cmd';
+        if (l.type === 'res') cl += ' res';
+        if (l.type === 'warn') cl += ' warn';
+        if (l.type === 'doubt') cl += ' doubt';
+        if (l.type === 'curious') cl += ' curious';
+        return `<div class="${cl}">${prefix} ${l.msg}</div>`;
+      }).join('');
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function initGrid() {
+      const el = document.getElementById('grid');
+      el.innerHTML = '';
+      for(let i=0; i<64; i++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell' + (state.grid[i] === 1 ? ' active' : '');
+        cell.dataset.index = i;
+        cell.onclick = () => {
+          state.grid[i] = state.grid[i] === 1 ? 0 : 1;
+          cell.className = 'cell' + (state.grid[i] === 1 ? ' active' : '');
+        };
+        el.appendChild(cell);
+      }
+    }
+
+    function renderGrid() {
+      const cells = document.querySelectorAll('.cell');
+      cells.forEach((c, i) => {
+        c.className = 'cell' + (state.grid[i] === 1 ? ' active' : '');
+      });
+    }
+
+    function renderDrums(obsArray) {
+      const dv = document.getElementById('drumsView');
+      dv.innerHTML = '';
+      if (!obsArray) obsArray = state.grid;
+      for (let r=0; r<8; r++) {
+        let chunk = obsArray.slice(r*8, r*8+8).join('');
+        let drumEl = document.createElement('div');
+        drumEl.className = 'drum';
+        drumEl.innerHTML = `<div>BĘBEN ${r+1}</div><div class="drum-bits">${chunk.substring(0,4)}<br>${chunk.substring(4,8)}</div>`;
+        dv.appendChild(drumEl);
+      }
+    }
+
+    function renderSprings() {
+      const sv = document.getElementById('springsView');
+      let html = '';
+      state.memory.forEach(m => {
+        let sum = 0;
+        for (let i=0; i<64; i++) sum += Math.abs(m.weights[i]);
+        let pct = (sum / (64 * 8)) * 100;
+        html += `<div class="spring-item"><span>${m.name}:</span><div class="spring-bar-bg"><div class="spring-fill pos" style="width: ${pct}%"></div></div></div>`;
+      });
+      html += `<div class="spring-item"><span>CURIOSITY:</span><div class="spring-bar-bg"><div class="spring-fill meta-spring" style="width: ${state.meta.curiosity}%"></div></div></div>`;
+      sv.innerHTML = html;
+    }
+
+    function presetShape(name) {
+      if (presets[name]) {
+        state.grid = [...presets[name]];
+        renderGrid();
+        log(`Załadowano preset: ${name}`, 'cmd');
+      }
+    }
+
+    function observeDraw() {
+      state.lastObservationSignature = [...state.grid];
+      renderDrums(state.grid);
+      log("OBSERVE DRAW: Siatka zarejestrowana na bębnach pamięci.", 'cmd');
+    }
+
+    function createRadial() {
+      let cur = [...state.grid];
+      let combined = Array(64).fill(0);
+      const rot90 = (arr) => {
+        let res = Array(64).fill(0);
+        for(let r=0; r<8; r++) {
+          for(let c=0; c<8; c++) {
+            res[c * 8 + (7 - r)] = arr[r * 8 + c];
+          }
+        }
+        return res;
+      };
+      let r1 = rot90(cur);
+      let r2 = rot90(r1);
+      let r3 = rot90(r2);
+      for(let i=0; i<64; i++) {
+        combined[i] = (cur[i] || r1[i] || r2[i] || r3[i]) ? 1 : 0;
+      }
+      state.grid = combined;
+      renderGrid();
+      observeDraw();
+      log("RADIAL: Utworzono symetrię rotacyjną.", 'cmd');
+    }
+
+    function addNoise(n) {
+      // Poprawione losowanie bez zwracania (Fisher-Yates shuffle dla indeksów)
+      let indices = Array.from({length: 64}, (_, i) => i);
+      for (let i = indices.length - 1; i > 0; i--) {
+        let j = Math.floor(Math.random() * (i + 1));
+        [indices[i], indices[j]] = [indices[j], indices[i]];
+      }
+      let count = clamp(n, 1, 16);
+      for(let i=0; i<count; i++) {
+        let idx = indices[i];
+        state.grid[idx] = state.grid[idx] === 1 ? 0 : 1;
+      }
+      renderGrid();
+      log(`NOISE ${count}: Odwrócono ${count} unikalnych bitów.`, 'warn');
+    }
+
+    function rememberPattern(nameArg) {
+      let name = nameArg || document.getElementById('patternName').value.trim();
+      if (!name) {
+        alert("Podaj nazwę klasy!");
+        return;
+      }
+      if (!state.lastObservationSignature) {
+        observeDraw();
+      }
+      
+      let weights = new Float64Array(64);
+      for(let i=0; i<64; i++) {
+        weights[i] = state.lastObservationSignature[i] === 1 ? 1 : -1;
+      }
+
+      let existing = state.memory.find(m => m.name === name);
+      if (existing) {
+        if (!confirm(`Klasa "${name}" już istnieje. Czy chcesz nadpisać jej wagi?`)) return;
+        existing.weights = weights;
+        log(`REMEMBER: Zaktualizowano wagi dla istniejącej klasy [${name}].`, 'res');
+      } else {
+        if (state.memory.length >= 32) {
+          alert("Osiągnięto limit 32 klas w pamięci!");
+          return;
+        }
+        state.memory.push({name, weights});
+        log(`REMEMBER: Zapamiętano nową klasę [${name}].`, 'res');
+      }
+      renderSprings();
+    }
+
+    function calculateScores(inputArray) {
+      if (state.memory.length === 0) return [];
+      let inputMapped = inputArray.map(b => b === 1 ? 1 : -1);
+      let results = [];
+
+      for (let m of state.memory) {
+        let dot = 0, sumAbs = 0;
+        for(let i=0; i<64; i++) {
+          dot += m.weights[i] * inputMapped[i];
+          sumAbs += Math.abs(m.weights[i]);
+        }
+        let score = sumAbs > 0 ? ((dot / sumAbs) + 1) / 2 : 0.5;
+        results.push({name: m.name, score});
+      }
+      results.sort((a,b) => b.score - a.score);
+      return results;
+    }
+
+    function predictPattern() {
+      if (!state.lastObservationSignature) observeDraw();
+      let scores = calculateScores(state.lastObservationSignature);
+      if (scores.length === 0) {
+        log("PREDICT: Brak klas w pamięci maszyny.", 'warn');
+        return;
+      }
+
+      let best = scores[0];
+      let second = scores[1] ? scores[1].score : 0.0;
+      let conflict = scores.length === 1 ? 0.0 : 1.0 - (best.score - second);
+      let novelty = 1.0 - best.score;
+      let instantaneousDoubt = 0.6 * conflict + 0.4 * novelty;
+
+      let currentObsSig = state.lastObservationSignature.join('') + "_" + best.score + "_" + second;
+      if (currentObsSig !== state.lastPredictionSignature) {
+        state.meta.doubt = parseFloat((0.8 * state.meta.doubt + 0.2 * instantaneousDoubt).toFixed(2));
+        state.lastPredictionSignature = currentObsSig;
+      }
+
+      state.lastPrediction = { best: best.score, second, bestName: best.name, observation: [...state.lastObservationSignature] };
+
+      let unambiguous = (scores.length === 1 && best.score >= 0.78) || (best.score >= 0.78 && (best.score - second) >= 0.04);
+      let msg = unambiguous 
+        ? `PREDICT: Wybór -> ${best.name} (${(best.score*100).toFixed(1)}%)`
+        : `PREDICT: Niejednoznaczny wynik (Najbliższy: ${best.name} ${(best.score*100).toFixed(1)}%, Konflikt: ${conflict.toFixed(2)})`;
+
+      log(msg, unambiguous ? 'res' : 'doubt');
+
+      let tieCondition = (scores.length >= 2 && (best.score - second) < 0.04);
+      if (state.meta.doubt > 0.85 || novelty > 0.65 || tieCondition) {
+        triggerSeekMoreData(tieCondition ? "Remis między klasami" : "Wysoka wątpliwość/nowość");
+      }
+
+      renderSprings();
+      return scores;
+    }
+
+    function rewardPattern() {
+      if (!state.lastPrediction || !state.lastPrediction.observation) {
+        log("REWARD: Brak aktywnej predykcji dla bieżącej obserwacji.", 'warn');
+        alert("Najpierw wykonaj świeżą predykcję.");
+        return;
+      }
+      // Sprawdzenie, czy obserwacja się nie zmieniła
+      let currentSig = state.grid.join('');
+      let predSig = state.lastPrediction.observation.join('');
+      if (currentSig !== predSig) {
+        log("REWARD: Obserwacja uległa zmianie od ostatniej predykcji. Wymagana nowa predykcja.", 'warn');
+        alert("Siatka została zmieniona. Wykonaj nową predykcję przed nagrodą.");
+        return;
+      }
+
+      let target = state.memory.find(m => m.name === state.lastPrediction.bestName);
+      if (!target) return;
+
+      let inputMapped = state.lastPrediction.observation.map(b => b === 1 ? 1 : -1);
+      for(let i=0; i<64; i++) {
+        target.weights[i] = clamp(target.weights[i] + 0.25 * inputMapped[i], -8, 8);
+      }
+      log(`REWARD: Wzmocniono wagi klasy [${target.name}].`, 'res');
+      state.lastPrediction = null; // Unieważnienie oceny do kolejnej predykcji
+      renderSprings();
+    }
+
+    function punishPattern() {
+      if (!state.lastPrediction || !state.lastPrediction.observation) {
+        log("PUNISH: Brak aktywnej predykcji dla bieżącej obserwacji.", 'warn');
+        alert("Najpierw wykonaj świeżą predykcję.");
+        return;
+      }
+      let currentSig = state.grid.join('');
+      let predSig = state.lastPrediction.observation.join('');
+      if (currentSig !== predSig) {
+        log("PUNISH: Obserwacja uległa zmianie od ostatniej predykcji. Wymagana nowa predykcja.", 'warn');
+        alert("Siatka została zmieniona. Wykonaj nową predykcję przed karą.");
+        return;
+      }
+
+      let target = state.memory.find(m => m.name === state.lastPrediction.bestName);
+      if (!target) return;
+
+      let inputMapped = state.lastPrediction.observation.map(b => b === 1 ? 1 : -1);
+      for(let i=0; i<64; i++) {
+        target.weights[i] = clamp(target.weights[i] - 0.25 * inputMapped[i], -8, 8);
+      }
+      log(`PUNISH: Osłabiono wagi klasy [${target.name}].`, 'doubt');
+      state.lastPrediction = null;
+      renderSprings();
+    }
+
+    function correctName(targetName) {
+      let name = targetName || prompt("Podaj poprawną nazwę klasy dla obecnego wzorca:");
+      if (!name) return;
+      
+      let existing = state.memory.find(m => m.name === name);
+      if (!existing) {
+        rememberPattern(name);
+      } else {
+        state.lastPrediction = { bestName: name, observation: state.lastObservationSignature };
+        rewardPattern();
+      }
+      log(`CORRECT NAME: Skorygowano klasę na [${name}].`, 'res');
+    }
+
+    // INTERPRETER TAŚMY (Z-Ω v0.5)
+    function executeTapeStep() {
+      if (state.tapePos >= state.tape.length) {
+        pauseMachine();
+        log("TAPE END: Zakończono wykonywanie taśmy.", "res");
+        return;
+      }
+      const ins = state.tape[state.tapePos++];
+      document.getElementById('statusBar').innerText = `STATUS: ${state.running ? 'RUNNING' : 'PAUSED'} | TAPE POS: ${state.tapePos}/${state.tape.length}`;
+      log(`TAPE -> ${ins.cmd}${ins.arg !== undefined ? ' ' + ins.arg : ''}`, "cmd");
+      
+      switch(ins.cmd) {
+        case "OBSERVE":
+          if (ins.arg && presets[ins.arg]) {
+            state.grid = [...presets[ins.arg]];
+            renderGrid();
+          }
+          observeDraw();
+          break;
+        case "PREDICT":
+          predictPattern();
+          break;
+        case "REWARD":
+          rewardPattern();
+          break;
+        case "PUNISH":
+          punishPattern();
+          break;
+        case "REMEMBER":
+          rememberPattern(ins.arg || "CLASS_X");
+          break;
+        case "COMPARE":
+          observeDraw();
+          predictPattern();
+          break;
+        case "CORRECT":
+          correctName(ins.arg);
+          break;
+        case "RADIAL":
+          createRadial();
+          break;
+        case "NOISE":
+          addNoise(ins.arg || 4);
+          break;
+        case "LOAD_PRESET":
+          if (presets[ins.arg]) {
+            state.grid = [...presets[ins.arg]];
+            renderGrid();
+            log(`LOAD_PRESET: Wczytano ${ins.arg}`, "cmd");
+          }
+          break;
+        case "CLEAR":
+          state.grid = Array(64).fill(0);
+          renderGrid();
+          log("CLEAR: Wyczyszczono siatkę", "cmd");
+          break;
+        case "WAIT":
+          let delay = ins.arg || 1000;
+          log(`WAIT ${delay}ms`, "cmd");
+          if (state.running) {
+            pauseMachine();
+            setTimeout(() => {
+              if (!state.running) {
+                state.running = true;
+                runMachine();
+              }
+            }, delay);
+          }
+          break;
+        default:
+          log(`UNKNOWN OPCODE: ${ins.cmd}`, "warn");
+      }
+    }
+
+    function stepMachine() {
+      if (state.tape.length > 0) {
+        executeTapeStep();
+        return;
+      }
+      observeDraw();
+      predictPattern();
+    }
+
+    function runMachine() {
+      if (state.running) return;
+      state.running = true;
+      document.getElementById('statusBar').innerText = `STATUS: RUNNING | TAPE POS: ${state.tapePos}/${state.tape.length}`;
+      state.runTimer = setInterval(() => {
+        if (state.tape.length > 0) {
+          executeTapeStep();
+        } else {
+          observeDraw();
+          predictPattern();
+        }
+      }, state.speed);
+      log("Rozpoczęto cykliczny bieg maszyny (RUN).", 'cmd');
+    }
+
+    function pauseMachine() {
+      state.running = false;
+      if (state.runTimer) clearInterval(state.runTimer);
+      document.getElementById('statusBar').innerText = `STATUS: PAUSED | TAPE POS: ${state.tapePos}/${state.tape.length}`;
+      log("Zatrzymano bieg maszyny (PAUSE).", 'cmd');
+    }
+
+    function updateSpeed() {
+      state.speed = parseInt(document.getElementById('speedSelect').value);
+      if (state.running) {
+        pauseMachine();
+        runMachine();
+      }
+    }
+
+    function compileAndLoadTape() {
+      let text = document.getElementById('tapeScriptInput').value;
+      // Rozdzielanie po średnikach oraz nowych liniach
+      let rawLines = text.split(/[\n;]+/);
+      let newTape = [];
+      for(let line of rawLines) {
+        line = line.trim();
+        if (!line || line.startsWith('#')) continue;
+        let parts = line.split(/\s+/);
+        let cmd = parts[0].toUpperCase();
+        let arg = parts.slice(1).join(' '); // Obsługa argumentów ze spacjami (np. nazwy klas)
+        if (cmd === 'NOISE' || cmd === 'WAIT') {
+          arg = parseInt(arg) || 4;
+        }
+        newTape.push({ cmd, arg: arg === "" ? undefined : arg });
+      }
+      state.tape = newTape;
+      state.tapePos = 0;
+      log(`Skompilowano taśmę: ${newTape.length} instrukcji gotowych do wykonania.`, 'res');
+    }
+
+    function loadDemoTape() {
+      state.tape = [
+        { cmd: "LOAD_PRESET", arg: "CIRCLE" },
+        { cmd: "OBSERVE" },
+        { cmd: "REMEMBER", arg: "CIRCLE" },
+        { cmd: "NOISE", arg: 4 },
+        { cmd: "OBSERVE" },
+        { cmd: "PREDICT" },
+        { cmd: "REWARD" }
+      ];
+      state.tapePos = 0;
+      document.getElementById('tapeScriptInput').value = 
+`LOAD_PRESET CIRCLE; OBSERVE; REMEMBER CIRCLE;
+NOISE 4; OBSERVE; PREDICT; REWARD`;
+      log("Załadowano demonstracyjną taśmę programową Z-Ω.", "res");
+    }
+
+    function triggerSeekMoreData(reason) {
+      if (state.running) pauseMachine();
+      document.get

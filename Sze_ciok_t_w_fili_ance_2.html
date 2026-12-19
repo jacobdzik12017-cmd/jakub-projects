@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#283b43">
+<title>Retro Pocket • qbA</title>
+<style>
+:root { color-scheme:dark; --ink:#e5f2d6; --muted:#a9b9ad; --shell:#c9d1c6; --edge:#687b79; --accent:#f0ab55; --key:#334b52; --key-hi:#45636c; --lcd:#adc99f; --lcd-ink:#233c31; }
+* { box-sizing:border-box; }
+body { margin:0; min-height:100dvh; background:radial-gradient(circle at 50% 0,#3b555f,#14252b 72%); font:16px/1.4 system-ui,-apple-system,'Segoe UI',sans-serif; display:flex; align-items:center; justify-content:center; padding:20px 12px 30px; }
+.shell { width:min(100%,440px); border:1px solid #eff5e9; border-bottom:7px solid #899e9e; border-radius:25px 25px 32px 32px; padding:21px 19px 20px; background:linear-gradient(137deg,#e1e5d8,#b5c4bd 55%,#a8b5b0); box-shadow:inset 0 2px 2px #ffffffad,inset 0 -3px 5px #546a6a70,0 20px 55px #051216aa; color:#28383c; }
+.engrave { display:flex; justify-content:space-between; align-items:end; gap:8px; margin:0 5px 15px; }
+.brand { font:800 18px/1.1 system-ui,sans-serif; letter-spacing:1.5px; }
+.tag { font-size:10px; color:#4c6262; letter-spacing:1.1px; margin-top:4px; }
+.solar { display:flex; gap:2px; border:3px ridge #546a66; border-radius:4px; background:#2c393b; padding:2px; transform:skew(-5deg); }
+.solar span { display:block; background:#5a4340; width:17px; height:22px; border-right:1px solid #a08a7c; }
+.screen-frame { background:#334c4d; padding:10px; border-radius:10px; border:3px solid #83938b; box-shadow:inset 0 3px 6px #0005,0 1px 2px #fff; }
+.screen { background:linear-gradient(150deg,#bbd4ae,#a2c298); color:var(--lcd-ink); border-radius:4px; min-height:126px; padding:10px 12px; border:2px solid #7c9780; box-shadow:inset 0 5px 14px #38554355; }
+.status { display:flex; justify-content:space-between; gap:5px; font:600 10px/1.3 ui-monospace,monospace; letter-spacing:1px; text-transform:uppercase; opacity:.8; min-height:16px; }
+.readout { width:100%; overflow-x:auto; scrollbar-width:none; text-align:right; white-space:nowrap; font:400 clamp(30px,9.8vw,48px)/1.5 ui-monospace,'Courier New',monospace; font-variant-numeric:tabular-nums; letter-spacing:-2px; text-shadow:1px 1px #d7e6ca; }
+.readout::-webkit-scrollbar {display:none}
+.hint {font:500 11px/1.3 ui-monospace,monospace; opacity:.8; text-align:right; min-height:16px;}
+.tabs { display:grid; grid-template-columns:repeat(4,1fr); gap:5px; margin:17px 0; }
+.tab { border:1px solid #55696c; border-bottom:4px solid #4e6163; background:#d4ded4; color:#334a4e; padding:9px 1px; font-size:12px; font-weight:750; border-radius:7px; cursor:pointer; }
+.tab.active { background:#2a4149; color:#f1edce; border-color:#142b32; }
+.panel {display:none; min-height:312px;} .panel.active {display:block;}
+.keypad { display:grid; grid-template-columns:repeat(4,1fr); gap:9px; }
+.key { appearance:none; touch-action:manipulation; min-height:53px; color:#edf4ea; background:linear-gradient(#4e6970,#304a53); border:1px solid #203942; border-bottom:5px solid #223640; border-radius:10px; font:700 23px/1 system-ui,sans-serif; box-shadow:inset 0 1px 1px #b8cacb80,0 2px 2px #324c4c55; cursor:pointer; }
+.key:active,.key.pressed {transform:translateY(3px); border-bottom-width:2px;}
+.key.special { background:linear-gradient(#9a6552,#704337); border-color:#513b34; border-bottom-color:#4c322a; }
+.key.operator { background:linear-gradient(#6a7973,#435754); }
+.key.equal { background:linear-gradient(#f4ba70,#dc9550); border-color:#946843; border-bottom-color:#926241; color:#412e22; }
+.subpanel { border:2px solid #8c9c92; background:#e1e7dc8f; border-radius:11px; padding:14px; min-height:312px; }
+.subpanel h2 { font-size:16px; letter-spacing:.3px; margin:0 0 13px; }
+.zone { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid #8c9c95; gap:15px; }
+.zone:last-child {border:0}
+.zone strong { font:600 23px/1.2 ui-monospace,monospace; }
+.zone span { color:#58706d; font-size:13px; }
+input,select { width:100%; min-width:0; margin:5px 0 12px; padding:10px; background:#f4f6e9; color:#253c3e; border:1px solid #7b8e87; border-radius:6px; font:16px system-ui,sans-serif; }
+label { display:block; font-size:13px; font-weight:700; }
+.action { padding:11px 16px; border:none; border-radius:7px; background:#3d565d; color:#f4f7ea; font-weight:750; cursor:pointer; }
+.note { margin:12px 0 0; font-size:12px; color:#516667; }
+.two {display:grid; grid-template-columns:1fr 1fr; gap:10px;}
+.result { padding:15px; background:#c3d7b9; border:1px solid #88a18c; border-radius:6px; font:600 23px ui-monospace,monospace; text-align:right; overflow-wrap:anywhere; }
+.foot { display:flex; justify-content:space-between; font-size:10px; letter-spacing:1px; margin:16px 3px 0; color:#4c6060; }
+@media(max-width:350px){.shell{padding:16px 12px}.tabs{gap:3px}.tab{font-size:10px}.keypad{gap:6px}.key{min-height:49px}}
+</style>
+</head>
+<body>
+<main class="shell" aria-label="Retro Pocket kalkylator">
+  <header class="engrave"><div><div class="brand">RETRO POCKET <span style="font-size:10px">01</span></div><div class="tag">qbA • DIGITAL MULTI-FUNCTION</div></div><div class="solar" aria-hidden="true"><span></span><span></span><span></span><span></span></div></header>
+  <div class="screen-frame"><div class="screen"><div class="status"><span id="mode">CALCULATOR</span><span id="screen-clock"></span></div><div class="readout" id="display" aria-live="polite">0</div><div class="hint" id="hint">READY</div></div></div>
+  <nav class="tabs" aria-label="Funktioner"><button class="tab active" data-tab="calc">Räkna</button><button class="tab" data-tab="clock">Världstid</button><button class="tab" data-tab="alarm">Alarm</button><button class="tab" data-tab="currency">Valuta</button></nav>
+  <section class="panel active" id="calc" aria-label="Kalkylator"><div class="keypad">
+    <button class="key special" data-key="AC">AC</button><button class="key special" data-key="DEL">⌫</button><button class="key operator" data-key="%">%</button><button class="key operator" data-key="/">÷</button>
+    <button class="key" data-key="7">7</button><button class="key" data-key="8">8</button><button class="key" data-key="9">9</button><button class="key operator" data-key="*">×</button>
+    <button class="key" data-key="4">4</button><button class="key" data-key="5">5</button><button class="key" data-key="6">6</button><button class="key operator" data-key="-">−</button>
+    <button class="key" data-key="1">1</button><button class="key" data-key="2">2</button><button class="key" data-key="3">3</button><button class="key operator" data-key="+">+</button>
+    <button class="key operator" data-key="sign">±</button><button class="key" data-key="0">0</button><button class="key" data-key=".">.</button><button class="key equal" data-key="=">=</button>
+  </div></section>
+  <section class="panel" id="clock" aria-label="Världsklocka"><div class="subpanel"><h2>Världsklocka</h2><div class="zone"><span>Stockholm</span><strong data-zone="Europe/Stockholm"></strong></div><div class="zone"><span>Warszawa</span><strong data-zone="Europe/Warsaw"></strong></div><div class="zone"><span>New York</span><strong data-zone="America/New_York"></strong></div><div class="zone"><span>Tokyo</span><strong data-zone="Asia/Tokyo"></strong></div><p class="note">Tiderna hämtas från din telefons klocka. Internet behövs inte.</p></div></section>
+  <section class="panel" id="alarm" aria-label="Alarm"><div class="subpanel"><h2>Enkelt alarm</h2><label for="alarm-time">Välj tid (telefonens lokala tid)</label><input type="time" id="alarm-time" value="08:00"><button class="action" id="alarm-toggle">Aktivera alarm</button><p id="alarm-state" class="note" role="status">Inget alarm aktiverat.</p><p class="note">Viktigt: Låt appen vara öppen och skärmen aktiv. Detta ersätter inte telefonens vanliga väckarklocka.</p><button class="action" id="test-beep" style="margin-top:14px">Testa ljud</button></div></section>
+  <section class="panel" id="currency" aria-label="Valutaomvandlare"><div class="subpanel"><h2>Valutaomvandlare</h2><div class="two"><label>Från<select id="currency-from"><option>SEK</option><option>EUR</option><option>PLN</option><option>USD</option></select></label><label>Till<select id="currency-to"><option>PLN</option><option>SEK</option><option>EUR</option><option>USD</option></select></label></div><label for="amount">Belopp</label><input id="amount" type="number" inputmode="decimal" value="100" step="any"><label for="rate">Växelkurs: 1 <span id="from-label">SEK</span> = ? <span id="to-label">PLN</span></label><input id="rate" type="number" inputmode="decimal" min="0.000001" step="any" value="1"><div class="result" id="converted" aria-live="polite">100,00 PLN</div><p class="note">Skriv själv in den aktuella växelkursen. Appen hämtar inga livekurser och hittar inte på en kurs.</p></div></section>
+  <footer class="foot"><span>NO BATTERY NEEDED</span><span>PROTOTYP • 0.1</span></footer>
+</main>
+<script>
+(()=>{'use strict';
+const $=id=>document.getElementById(id);
+const display=$('display'),hint=$('hint');
+let shown='0',stored=null,operator=null,newEntry=false,errored=false;
+const symbols={'+':'+','-':'−','*':'×','/':'÷'};
+function pretty(n){if(!Number.isFinite(n)) return 'Error';const txt=Number(n.toPrecision(12)).toString();return txt;}
+function redraw(){display.textContent=shown;hint.textContent=errored?'ERROR':operator!==null?`${pretty(stored)} ${symbols[operator]} …`:'READY';}
+function calculate(a,b,op){switch(op){case '+':return a+b;case '-':return a-b;case '*':return a*b;case '/':return b===0?NaN:a/b;default:return b;}}
+function key(k){
+if(k==='AC'){shown='0';stored=null;operator=null;newEntry=false;errored=false;redraw();return;}
+if(errored){if(!/^\d$/.test(k)&&k!=='.')return;shown='0';errored=false;}
+if(/^\d$/.test(k)){if(newEntry||shown==='0')shown=k;else if(shown.replace(/[^\d]/g,'').length<14)shown+=k;newEntry=false;}
+else if(k==='.'){if(newEntry){shown='0.';newEntry=false;}else if(!shown.includes('.'))shown+='.';}
+else if(k==='DEL'){if(newEntry){shown='0';newEntry=false;}else shown=shown.length>1?shown.slice(0,-1):'0';if(shown==='-')shown='0';}
+else if(k==='sign'){if(shown!=='0')shown=shown.startsWith('-')?shown.slice(1):'-'+shown;}
+else if(k==='%'){shown=pretty(Number(shown)/100);}
+else if(['+','-','*','/'].includes(k)){
+if(operator!==null&&!newEntry){const x=calculate(stored,Number(shown),operator);if(!Number.isFinite(x)){shown='Error';errored=true;operator=null;stored=null;redraw();return;}shown=pretty(x);}
+stored=Number(shown);operator=k;newEntry=true;
+}
+else if(k==='='){if(operator!==null&&!newEntry){const result=calculate(stored,Number(shown),operator);shown=pretty(result);errored=!Number.isFinite(result);stored=null;operator=null;newEntry=true;}}
+redraw();}
+document.querySelectorAll('[data-key]').forEach(b=>b.addEventListener('click',()=>key(b.dataset.key)));
+document.addEventListener('keydown',e=>{if(!document.querySelector('#calc').classList.contains('active')||['INPUT','SELECT'].includes(document.activeElement.tagName))return;const mapping={Enter:'=',Backspace:'DEL',Escape:'AC',x:'*',X:'*',',:'.'};const k=mapping[e.key]||e.key;if(/^\d$/.test(k)||['+','-','*','/','.','=','DEL','AC','%'].includes(k)){e.preventDefault();key(k);}});
+const modeNames={calc:'CALCULATOR',clock:'WORLD TIME',alarm:'ALARM',currency:'CURRENCY'};
+document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.panel').forEach(x=>x.classList.toggle('active',x.id===b.dataset.tab));$('mode').textContent=modeNames[b.dataset.tab];}));
+function tick(){const now=new Date();$('screen-clock').textContent=new Intl.DateTimeFormat('sv-SE',{hour:'2-digit',minute:'2-digit'}).format(now);document.querySelectorAll('[data-zone]').forEach(node=>{node.textContent=new Intl.DateTimeFormat('sv-SE',{timeZone:node.dataset.zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now);});checkAlarm(now);}
+let alarmOn=false,lastAlarmDate='';
+function alarmSound(){try{const AudioContext=window.AudioContext||window.webkitAudioContext;const ctx=new AudioContext();let t=ctx.currentTime;for(let i=0;i<3;i++){const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type='square';osc.frequency.value=750;gain.gain.setValueAtTime(0,t+i*.4);gain.gain.linearRampToValueAtTime(.06,t+i*.4+.01);gain.gain.setValueAtTime(.06,t+i*.4+.18);gain.gain.linearRampToValueAtTime(0,t+i*.4+.2);osc.connect(gain).connect(ctx.destination);osc.start(t+i*.4);osc.stop(t+i*.4+.22);}setTimeout(()=>ctx.close().catch(()=>{}),2000);}catch(e){console.warn('Audio unavailable',e);}}
+$('test-beep').addEventListener('click',alarmSound);
+$('alarm-toggle').addEventListener('click',()=>{alarmOn=!alarmOn;lastAlarmDate='';$('alarm-toggle').textContent=alarmOn?'Stäng av alarm':'Aktivera alarm';$('alarm-state').textContent=alarmOn?'Aktivt för '+$('alarm-time').value+'. Håll sidan öppen.':'Inget alarm aktiverat.';});
+$('alarm-time').addEventListener('change',()=>{if(alarmOn)$('alarm-state').textContent='Aktivt för '+$('alarm-time').value+'. Håll sidan öppen.';});
+function checkAlarm(d){if(!alarmOn)return;const hm=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');const date=d.toDateString();if(hm===$('alarm-time').value&&lastAlarmDate!==date){lastAlarmDate=date;alarmSound();$('alarm-state').textContent='⏰ Alarm! '+hm;}}
+function convert(){const from=$('currency-from').value,to=$('currency-to').value;const amount=Number($('amount').value),rate=Number($('rate').value);$('from-label').textContent=from;$('to-label').textContent=to;const result=amount*rate;$('converted').textContent=Number.isFinite(result)&&rate>0?new Intl.NumberFormat('sv-SE',{minimumFractionDigits:2,maximumFractionDigits:4}).format(result)+' '+to:'Ange giltig kurs';}
+['currency-from','currency-to','amount','rate'].forEach(id=>$(id).addEventListener('input',convert));
+redraw();convert();tick();setInterval(tick,1000);
+})();
+</script>
+</body>
+</html>

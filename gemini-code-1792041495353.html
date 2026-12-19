@@ -1,0 +1,240 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Sześciokąt w filiżance</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chivo+Mono:wght@400;600&family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: filiżanka (canvas) po lewej, sterowanie i opis po prawej; na telefonie jedna kolumna.
+   Strona celowo jednomotywowa: ciemna jak kawa o szóstej rano. */
+:root {
+  --bg: #15110f;
+  --panel: #1e1815;
+  --line: #3a2f29;
+  --fg: #ece4d6;
+  --muted: #a89c8c;
+  --accent: #d8d27a;      /* śmietanka z filmu, zielonkawa żółć */
+  --accent-ink: #1a1608;
+  --font-body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "Chivo Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.55;
+  padding-block: 28px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 28px; }
+header h1 { font-family: var(--font-data); font-weight: 600; font-size: clamp(1.5rem, 4.5vw, 2.3rem); letter-spacing: -0.02em; margin: 0 0 6px; text-wrap: balance; }
+header p { margin: 0; color: var(--muted); max-width: 60ch; }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+@media (max-width: 760px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.cup { width: 100%; max-width: 520px; margin: 0 auto; }
+canvas { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 50%; background: #000; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: grid; gap: 20px; min-width: 0; }
+.readout { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.readout .m { font-family: var(--font-data); font-size: 3.2rem; font-weight: 600; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.readout .name { font-size: 1.15rem; font-weight: 600; }
+.readout .sub { color: var(--muted); font-size: 0.9rem; flex-basis: 100%; }
+.ctl { display: grid; gap: 8px; }
+.ctl label { font-family: var(--font-data); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); display: flex; justify-content: space-between; gap: 12px; }
+.ctl output { color: var(--fg); font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; accent-color: var(--accent); height: 28px; }
+.presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+button { font: inherit; font-size: 0.9rem; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 10px 6px; cursor: pointer; min-height: 44px; }
+button:hover { border-color: var(--muted); }
+button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; gap: 8px; }
+.row button { flex: 1; }
+.notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 28px; padding-top: 4px; }
+@media (max-width: 760px) { .notes { grid-template-columns: minmax(0, 1fr); } }
+.notes h2 { font-family: var(--font-data); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); margin: 0 0 6px; font-weight: 600; }
+.notes p { margin: 0; color: var(--fg); max-width: 62ch; }
+.fine { color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--line); padding-top: 14px; max-width: 80ch; }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Sześciokąt w filiżance</h1>
+    <p>Wir ze śmietanki w czarnej kawie ma kanciaste brzegi, tak jak biegun północny Saturna. Zmieniaj liczbę boków i prędkość mieszania.</p>
+  </header>
+
+  <div class="stage">
+    <div class="cup"><canvas id="cv" width="420" height="420" role="img" aria-label="Widok z góry na filiżankę kawy, w której wirująca śmietanka tworzy wielokąt"></canvas></div>
+
+    <div class="panel">
+      <div class="readout" aria-live="polite">
+        <span class="m" id="m">6</span>
+        <span class="name" id="nm">sześciokąt</span>
+        <span class="sub" id="sb">Tak wygląda Saturn.</span>
+      </div>
+
+      <div class="ctl">
+        <label for="sides">Liczba boków <output id="sidesOut">6.00</output></label>
+        <input id="sides" type="range" min="3" max="6" step="0.01" value="6">
+        <div class="presets" id="presets">
+          <button type="button" data-m="3" aria-pressed="false">Trójkąt</button>
+          <button type="button" data-m="4" aria-pressed="false">Kwadrat</button>
+          <button type="button" data-m="5" aria-pressed="false">Pięciokąt</button>
+          <button type="button" data-m="6" aria-pressed="true">Sześciokąt</button>
+        </div>
+      </div>
+
+      <div class="ctl">
+        <label for="spin">Prędkość mieszania <output id="spinOut">1.0×</output></label>
+        <input id="spin" type="range" min="0" max="3" step="0.05" value="1">
+      </div>
+
+      <div class="ctl">
+        <label for="sharp">Ostrość narożników <output id="sharpOut">85%</output></label>
+        <input id="sharp" type="range" min="0" max="100" step="1" value="85">
+      </div>
+
+      <div class="row">
+        <button type="button" id="pp">Pauza</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <div>
+      <h2>Co widzisz na Saturnie</h2>
+      <p>Sześciokątny strumień powietrza okrąża biegun północny planety. Ma około 30 tys. km szerokości, a w środku siedzi cyklon. Obraca się mniej więcej tak szybko jak sama planeta, w okolicach 10 h 39 min na obrót.</p>
+    </div>
+    <div>
+      <h2>Co widać w filiżance</h2>
+      <p>Środek wiruje szybciej niż brzeg, więc smugi śmietanki zwijają się w spiralę. Granica między szybkim a wolnym płynem faluje i staje się wielokątem.</p>
+    </div>
+  </div>
+
+  <p class="fine">To model poglądowy, a nie obliczenie przepływu płynu. Kształt granicy i spirali jest narysowany funkcjami, żeby pokazać, jak wygląda ten układ. W eksperymentach w obracających się zbiornikach, np. na Uniwersytecie Oksfordzkim w 2010 roku, dało się wywołać trójkąty, kwadraty, pięciokąty i sześciokąty. Suwak liczby boków nie odtwarza jednak prawdziwej zależności od prędkości obrotu.</p>
+</div>
+
+<script>
+(function () {
+  var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  var N = cv.width, half = N / 2;
+  var img = ctx.createImageData(N, N), px = img.data;
+
+  // Wstępnie policzone współrzędne biegunowe każdego piksela.
+  var RHO = new Float32Array(N * N), THE = new Float32Array(N * N);
+  for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+    var dx = (x + 0.5 - half) / half, dy = (y + 0.5 - half) / half;
+    RHO[y * N + x] = Math.sqrt(dx * dx + dy * dy);
+    THE[y * N + x] = Math.atan2(dy, dx) + Math.PI;
+  }
+
+  var state = { m: 6, target: 6, spin: 1, sharp: 0.85, t: 0, paused: false };
+  try { if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) state.paused = true; } catch (e) {}
+
+  var BINS = 720, tab = new Float32Array(BINS + 1);
+  var TWO_PI = Math.PI * 2;
+
+  function polyR(m, phi) {
+    var sector = TWO_PI / m;
+    var a = ((phi % sector) + sector) % sector - sector / 2;
+    return Math.cos(Math.PI / m) / Math.cos(a);
+  }
+  function smooth(a, b, x) { var t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+
+  function buildBoundary() {
+    var mA = Math.min(5, Math.floor(state.m)), mB = mA + 1;
+    var w = smooth(0.3, 0.7, state.m - mA);
+    var pA = state.t * 0.22 / mA, pB = state.t * 0.22 / mB;
+    var circ = 0.95;
+    for (var i = 0; i <= BINS; i++) {
+      var th = i / BINS * TWO_PI;
+      var r = (1 - w) * polyR(mA, th - pA) + w * polyR(mB, th - pB);
+      // lekkie falowanie granicy
+      r *= 1 + 0.012 * Math.sin(th * 7 + state.t * 1.3);
+      tab[i] = circ + (r - circ) * state.sharp;
+    }
+  }
+
+  var CUP = [232, 229, 206], RIM = [168, 128, 40], LIQ = [10, 10, 26], CREAM = [212, 210, 128];
+
+  function frame() {
+    buildBoundary();
+    var spinT = state.t * state.spin;
+    var R0 = 0.6, liq = 0.86;
+    for (var i = 0, n = N * N; i < n; i++) {
+      var rho = RHO[i], o = i * 4, r, g, b;
+      if (rho > 0.92) {
+        var sh = 1 - 0.18 * Math.min(1, (rho - 0.92) * 6) - 0.07 * (0.5 + 0.5 * Math.cos(THE[i] - 0.8));
+        r = CUP[0] * sh; g = CUP[1] * sh; b = CUP[2] * sh;
+        if (rho > 1) { r = g = b = 0; }
+      } else if (rho > liq) {
+        var k = (rho - liq) / (0.92 - liq);
+        r = RIM[0] + (CUP[0] - RIM[0]) * k * k; g = RIM[1] + (CUP[1] - RIM[1]) * k * k; b = RIM[2] + (CUP[2] - RIM[2]) * k * k;
+      } else {
+        var th = THE[i];
+        var Rb = tab[(th / TWO_PI * BINS) | 0] * R0;
+        var s = rho / Rb;
+        var v = 0;
+        if (s < 1.08) {
+          var edge = 1 - smooth(0.9, 1.04, s);
+          var arms = 0.5 + 0.5 * Math.cos(2 * th + 6.5 * Math.log(s + 0.09) - spinT * 1.6);
+          var core = Math.exp(-(s / 0.36) * (s / 0.36));
+          var eye = Math.exp(-(s / 0.07) * (s / 0.07));
+          v = edge * (0.3 + 0.34 * arms * (1 - 0.5 * s) + 0.62 * core) - 0.35 * eye;
+          if (v < 0) v = 0;
+        }
+        // lekki połysk wokół, żeby kawa nie była płaska
+        var gloss = 0.05 * Math.max(0, 1 - rho / liq);
+        r = LIQ[0] + (CREAM[0] - LIQ[0]) * v + gloss * 60;
+        g = LIQ[1] + (CREAM[1] - LIQ[1]) * v + gloss * 60;
+        b = LIQ[2] + (CREAM[2] - LIQ[2]) * v + gloss * 80;
+      }
+      px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  var names = { 3: ['trójkąt', 'Trzy narożniki.'], 4: ['kwadrat', 'Cztery narożniki.'], 5: ['pięciokąt', 'Pięć narożników.'], 6: ['sześciokąt', 'Tak wygląda Saturn.'] };
+  var $ = function (id) { return document.getElementById(id); };
+  var lastShown = -1;
+  function updateUI() {
+    var mm = Math.round(state.m);
+    $('sidesOut').textContent = state.m.toFixed(2);
+    $('m').textContent = mm;
+    if (mm !== lastShown) {
+      $('nm').textContent = names[mm][0];
+      $('sb').textContent = names[mm][1];
+      lastShown = mm;
+    }
+    var btns = document.querySelectorAll('#presets button');
+    for (var i = 0; i < btns.length; i++) btns[i].setAttribute('aria-pressed', Math.abs(+btns[i].dataset.m - state.m) < 0.02 ? 'true' : 'false');
+  }
+
+  $('sides').addEventListener('input', function (e) { state.m = state.target = +e.target.value; updateUI(); if (state.paused) frame(); });
+  $('spin').addEventListener('input', function (e) { state.spin = +e.target.value; $('spinOut').textContent = state.spin.toFixed(1) + '×'; });
+  $('sharp').addEventListener('input', function (e) { state.sharp = e.target.value / 100; $('sharpOut').textContent = e.target.value + '%'; if (state.paused) frame(); });
+  $('presets').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    state.target = +b.dataset.m; if (state.paused) { state.m = state.target; $('sides').value = state.m; updateUI(); frame(); }
+  });
+  function setPause() { $('pp').textContent = state.paused ? 'Wznów' : 'Pauza'; }
+  $('pp').addEventListener('click', function () { state.paused = !state.paused; setPause(); if (!state.paused) last = performance.now(); });
+
+  var last = performance.now();
+  function loop(now) {
+    var dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (Math.abs(state.target - state.m) > 0.001) {
+      state.m += (state.target - state.m) * Math.min(1, dt * 4);
+      $('sides').value = state.m; updateUI();
+      if (state.paused) frame();
+    }
+    if (!state.paused) { state.t += dt; frame(); }
+    requestAnimationFrame(loop);
+  }
+  setPause(); updateUI(); frame();
+  requestAnimationFrame(loop);
+})();
+</script>
+
+</body></html>

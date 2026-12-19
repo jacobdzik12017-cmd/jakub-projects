@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sześciokąt w filiżance — Advanced Rossby Wave Physics Model</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #0f0c0a;
+      --panel: #1a1411;
+      --line: #3d2f26;
+      --fg: #f3ebd8;
+      --muted: #a39382;
+      --accent: #e5dc7a;
+      --accent-ink: #1c1808;
+      color-scheme: dark;
+    }
+    
+    body {
+      background-color: var(--bg);
+      color: var(--fg);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow-x: hidden;
+    }
+
+    /* Canvas styling */
+    .canvas-container {
+      position: relative;
+      width: 100%;
+      max-width: 480px;
+      margin: 0 auto;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 1 / 1;
+      border-radius: 50%;
+      background: #000;
+      cursor: grab;
+      touch-action: none;
+      box-shadow: 0 15px 35px rgba(0, 0, 0, 0.7), inset 0 0 20px rgba(0, 0, 0, 0.85);
+      transition: box-shadow 0.3s ease;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.85), inset 0 0 25px rgba(0, 0, 0, 0.9);
+    }
+
+    /* Range slider custom styling */
+    input[type=range] {
+      accent-color: var(--accent);
+    }
+
+    /* Interactive button styles */
+    .btn-action {
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px 14px;
+      color: var(--fg);
+      cursor: pointer;
+      transition: all 0.2s ease-in-out;
+      min-height: 46px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .btn-action:hover {
+      border-color: var(--accent);
+      background: rgba(229, 220, 122, 0.08);
+      transform: translateY(-1px);
+    }
+
+    .btn-action.active {
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+      border-color: var(--accent);
+      box-shadow: 0 0 12px rgba(229, 220, 122, 0.3);
+    }
+
+    /* Saturn Cassini comparison overlay */
+    .saturn-overlay {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      background: rgba(15, 12, 10, 0.92);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--accent);
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 0.82rem;
+      max-width: 220px;
+      text-align: center;
+      display: none;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+      z-index: 20;
+      animation: popIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+
+    .saturn-overlay.visible {
+      display: block;
+    }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.9) translateY(-10px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    /* Pulse animation for turbulence alert */
+    .turbulent-pulse {
+      animation: pulse 1.2s infinite alternate;
+    }
+
+    @keyframes pulse {
+      from { color: #f87171; }
+      to { color: #facc15; }
+    }
+  </style>
+</head>
+<body class="p-4 sm:p-8 max-w-6xl mx-auto min-h-screen flex flex-col justify-between">
+
+  <!-- Header -->
+  <header class="mb-6 text-center sm:text-left">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div>
+        <h1 class="font-mono text-2xl sm:text-4xl font-extrabold tracking-tight text-[#e5dc7a]">
+          Sześciokąt w filiżance
+        </h1>
+        <p class="text-xs sm:text-base text-[#a39382] mt-1">
+          Zaawansowany model fizyczny wirów Rossby'ego, przepływów shearingowych i falowości hydrodynamiki w filiżance kawy.
+        </p>
+      </div>
+      <div class="inline-flex items-center gap-2 self-center sm:self-auto bg-[#1a1411] px-3 py-1.5 rounded-full border border-[#3d2f26] text-xs font-mono text-[#e5dc7a]">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+        Symulacja Aktywna
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Display Stage -->
+  <main class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center my-auto">
+    
+    <!-- Left Column: Interactive Canvas & Overlay -->
+    <div class="lg:col-span-6 flex justify-center w-full">
+      <div class="canvas-container">
+        <canvas id="cv" width="460" height="460"></canvas>
+
+        <!-- Saturn Cassini Comparison Overlay -->
+        <div id="saturnOverlay" class="saturn-overlay">
+          <strong class="text-[#e5dc7a] block text-sm mb-1 font-mono">Biegun Północny Saturna</strong>
+          <p class="text-xs text-[#f3ebd8]/90 leading-relaxed mb-2">
+            Słynny sześciokąt na Saturnie to wywołana przez prąd strumieniowy fali Rossby'ego trwała struktura wielokątna w atmosféze planety.
+          </p>
+          <div class="text-[0.7rem] text-[#a39382] border-t border-[#3d2f26] pt-1">
+            Dane misji NASA / Cassini-Huygens
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Interactive Controls & Physics Dashboard -->
+    <div class="lg:col-span-6 bg-[#1a1411] border border-[#3d2f26] rounded-2xl p-6 sm:p-8 flex flex-col gap-6 shadow-2xl">
+      
+      <!-- Polygon Mode Readout -->
+      <div class="flex items-center gap-5 pb-5 border-b border-[#3d2f26]">
+        <div class="font-mono text-5xl sm:text-6xl font-black text-[#e5dc7a] w-20 text-center flex-shrink-0" id="mVal">
+          6
+        </div>
+        <div class="flex-grow">
+          <div class="text-xl font-bold text-[#f3ebd8]" id="regimeName">Sześciokąt (m = 6)</div>
+          <div class="text-xs sm:text-sm text-[#a39382] mt-0.5 leading-snug" id="regimeDesc">
+            Stabilny reżim wielokątny w wirującym układzie odniesienia.
+          </div>
+        </div>
+      </div>
+
+      <!-- Controls Form Grid -->
+      <div class="space-y-5">
+        <!-- Spin Speed Slider -->
+        <div class="flex flex-col gap-2">
+          <div class="font-mono text-xs uppercase tracking-wider text-[#a39382] flex justify-between">
+            <span>Prędkość obrotowa Ω</span>
+            <output id="spinOut" class="text-[#e5dc7a] font-bold">1.00×</output>
+          </div>
+          <input id="spin" type="range" min="0.2" max="3.0" step="0.01" value="1.0" class="w-full h-2.5 bg-[#3d2f26] rounded-lg appearance-none cursor-pointer">
+          <div class="flex justify-between text-[0.68rem] text-[#a39382]">
+            <span>0.2× (Laminar)</span>
+            <span>1.0× (Rossby Hex)</span>
+            <span>3.0× (Turbulence)</span>
+          </div>
+        </div>
+
+        <!-- Viscosity / Rossby Number Slider -->
+        <div class="flex flex-col gap-2">
+          <div class="font-mono text-xs uppercase tracking-wider text-[#a39382] flex justify-between">
+            <span>Lepkość / Liczba Rossby'ego (Ro)</span>
+            <output id="viscOut" class="text-[#e5dc7a] font-bold">0.15</output>
+          </div>
+          <input id="visc" type="range" min="0.05" max="0.4" step="0.01" value="0.15" class="w-full h-2.5 bg-[#3d2f26] rounded-lg appearance-none cursor-pointer">
+          <div class="flex justify-between text-[0.68rem] text-[#a39382]">
+            <span>0.05 (Wysoka lepkość)</span>
+            <span>0.40 (Niska lepkość / Szum)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Button Group -->
+      <div class="grid grid-cols-2 gap-3 pt-2">
+        <button id="toggleSaturn" class="btn-action text-xs sm:text-sm">
+          🪐 Porównaj z Saturnem
+        </button>
+        <button id="pp" class="btn-action text-xs sm:text-sm">
+          ⏸ Pauza
+        </button>
+      </div>
+
+      <!-- Interaction Hint Box -->
+      <div class="bg-[#0f0c0a]/60 border border-[#3d2f26] rounded-lg p-3 text-xs text-[#a39382] text-center">
+        💡 <strong>Interakcja:</strong> Przeciągnij / zamieszaj kursor lub palec wokół wnętrza filiżanki, aby nadać płynowi własny moment obrotowy!
+      </div>
+    </div>
+  </main>
+
+  <!-- Educational Footer -->
+  <footer class="mt-8 pt-4 border-t border-[#3d2f26] text-xs text-[#a39382] flex flex-col sm:flex-row justify-between items-center gap-2">
+    <div>
+      Fizyka płynów w układach obrotowych &bull; Fale Rossby'ego &bull; Niestabilność shear-flow
+    </div>
+    <div class="font-mono text-[0.7rem]">
+      Lagrangian Fluid Tracers: <span id="particleCount">80</span> cząstek
+    </div>
+  </footer>
+
+  <!-- Simulation & Physics Script -->
+  <script>
+  (function(){
+    // Setup Canvas and Rendering Contexts
+    const cv = document.getElementById('cv');
+    const ctx = cv.getContext('2d');
+    const N = cv.width;
+    const half = N / 2;
+    const img = ctx.createImageData(N, N);
+    const px = img.data;
+
+    // Precompute Polar Coordinates Grid for Performance
+    const RHO = new Float32Array(N * N);
+    const THE = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const dx = (x + 0.5 - half) / half;
+        const dy = (y + 0.5 - half) / half;
+        const idx = y * N + x;
+        RHO[idx] = Math.sqrt(dx * dx + dy * dy);
+        THE[idx] = Math.atan2(dy, dx) + Math.PI; // Normalized [0, 2*PI]
+      }
+    }
+
+    // Lagrangian Fluid Tracer Particles
+    const particles = [];
+    const NUM_PARTICLES = 80;
+    for (let i = 0; i < NUM_PARTICLES; i++) {
+      particles.push({
+        r: 0.08 + Math.random() * 0.72,
+        th: Math.random() * Math.PI * 2
+      });
+    }
+
+    // State Variables
+    const state = {
+      spin: 1.0,
+      visc: 0.15,
+      t: 0,
+      paused: false,
+      showSaturn: false,
+      stir: 0
+    };
+
+    // User Drag & Stir Mechanics
+    let drag = false;
+    let lx = 0, ly = 0;
+
+    function startDrag(x, y) {
+      drag = true;
+      const rect = cv.getBoundingClientRect();
+      lx = x - rect.left;
+      ly = y - rect.top;
+    }
+
+    function moveDrag(x, y) {
+      if (!drag) return;
+      const rect = cv.getBoundingClientRect();
+      const cx = x - rect.left;
+      const cy = y - rect.top;
+      
+      const dx = cx - lx;
+      const dy = cy - ly;
+
+      // Calculate torque based on cross product relative to center
+      const rx = cx - half;
+      const ry = cy - half;
+      const torque = (rx * dy - ry * dx) * 0.00015;
+
+      state.stir += torque;
+      lx = cx;
+      ly = cy;
+    }
+
+    function stopDrag() {
+      drag = false;
+    }
+
+    // Pointer Event Listeners
+    cv.addEventListener('mousedown', e => startDrag(e.clientX, e.clientY));
+    window.addEventListener('mouseup', stopDrag);
+    cv.addEventListener('mousemove', e => moveDrag(e.clientX, e.clientY));
+
+    cv.addEventListener('touchstart', e => {
+      if (e.touches.length > 0) {
+        startDrag(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: true });
+    window.addEventListener('touchend', stopDrag);
+    cv.addEventListener('touchmove', e => {
+      if (drag && e.touches.length > 0) {
+        moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: true });
+
+    // Lookup Table for Fast Radial Polygon Physics
+    const BINS = 720;
+    const tab = new Float32Array(BINS + 1);
+    const TWO_PI = Math.PI * 2;
+
+    // Physical State Calculator
+    function updatePhysics() {
+      const effectiveSpin = state.spin + state.stir;
+      
+      // Dynamic mode number calculation (m = 3 to 6 sides)
+      const rawMode = 2.5 + effectiveSpin * 1.8 - state.visc * 2.0;
+      const m = Math.min(6, Math.max(3, Math.round(rawMode)));
+      
+      // Instability/Turbulence threshold
+      const instability = Math.max(0, Math.abs(effectiveSpin - 1.8) - 0.7) + (0.35 / (state.visc + 0.05));
+      const turbulent = instability > 3.2;
+
+      // DOM UI Updates
+      const mValEl = document.getElementById('mVal');
+      const regNameEl = document.getElementById('regimeName');
+      const regDescEl = document.getElementById('regimeDesc');
+
+      if (turbulent) {
+        mValEl.textContent = "⚡";
+        mValEl.className = "font-mono text-5xl sm:text-6xl font-black w-20 text-center flex-shrink-0 turbulent-pulse";
+        regNameEl.textContent = "Turbulentny Rozpad";
+        regDescEl.textContent = "Prędkość kątowa przekracza progi stabilności falowej. Rozpad na chaos.";
+      } else {
+        mValEl.textContent = m;
+        mValEl.className = "font-mono text-5xl sm:text-6xl font-black text-[#e5dc7a] w-20 text-center flex-shrink-0";
+        regNameEl.textContent = `${m}-kątny Reżim Rossby'ego`;
+        regDescEl.textContent = "Stabilna wielokątna fala Rossby'ego w wirującym płynie.";
+      }
+
+      const circ = 0.88;
+      const sec = TWO_PI / m;
+
+      // Build Radial Polygon Boundary Lookup
+      for (let i = 0; i <= BINS; i++) {
+        const th = (i / BINS) * TWO_PI;
+        const a = ((th % sec) + sec) % sec - sec / 2;
+        const rPoly = Math.cos(Math.PI / m) / Math.cos(a);
+        let r = circ + (rPoly - circ) * 0.72;
+
+        if (turbulent) {
+          r *= 1 + 0.15 * Math.sin(th * (m + 2) + state.t * 3.5) * Math.cos(th * 3 - state.t * 2);
+        } else {
+          r *= 1 + 0.025 * Math.sin(th * m - state.t * 0.6);
+        }
+        tab[i] = r;
+      }
+    }
+
+    // Main Canvas Render Engine
+    function render() {
+      updatePhysics();
+
+      // Base Palettes
+      let CUP = [232, 229, 206];
+      let RIM = [168, 128, 40];
+      let LIQ = [16, 12, 24];
+      let CREAM = [224, 218, 142];
+
+      // Palette Shift for Saturn Comparison Mode
+      if (state.showSaturn) {
+        LIQ = [14, 24, 42];      // Deep space atmospheric navy
+        CREAM = [225, 185, 110];  // Saturn gold/amber haze
+        CUP = [65, 70, 80];      // Dark outer space frame
+        RIM = [135, 105, 55];
+      }
+
+      const R0 = 0.55;
+      const liqBorder = 0.86;
+
+      // Pixel Shader Execution
+      for (let i = 0, n = N * N; i < n; i++) {
+        const rho = RHO[i];
+        const o = i * 4;
+        let r, g, b;
+
+        if (rho > 0.92) {
+          // Porcelain Edge & Shadows
+          const sh = 1 - 0.22 * Math.min(1, (rho - 0.92) * 6);
+          r = CUP[0] * sh;
+          g = CUP[1] * sh;
+          b = CUP[2] * sh;
+          if (rho > 1.0) r = g = b = 0;
+        } else if (rho > liqBorder) {
+          // Cup Rim Transition Gradient
+          const k = (rho - liqBorder) / (0.92 - liqBorder);
+          r = RIM[0] + (CUP[0] - RIM[0]) * k;
+          g = RIM[1] + (CUP[1] - RIM[1]) * k;
+          b = RIM[2] + (CUP[2] - RIM[2]) * k;
+        } else {
+          // Coffee Surface Dynamics & Cream Swirls
+          const th = THE[i];
+          const binIdx = Math.floor((th / TWO_PI) * BINS) % BINS;
+          const Rb = tab[binIdx] * R0;
+          const s = rho / (Rb + 0.0001);
+          let v = 0;
+
+          if (s < 1.15) {
+            const edge = 1 - Math.min(1, Math.max(0, (s - 0.82) / 0.25));
+            const spiral = 0.5 + 0.5 * Math.cos(2 * th + 5 * Math.log(s + 0.05) - state.t * 1.5);
+            const core = Math.exp(-(s / 0.32) * (s / 0.32));
+            v = edge * (0.28 + 0.42 * spiral * (1 - s) + 0.55 * core);
+          }
+
+          v = Math.min(1, Math.max(0, v));
+          r = LIQ[0] + (CREAM[0] - LIQ[0]) * v;
+          g = LIQ[1] + (CREAM[1] - LIQ[1]) * v;
+          b = LIQ[2] + (CREAM[2] - LIQ[2]) * v;
+        }
+
+        px[o] = r;
+        px[o + 1] = g;
+        px[o + 2] = b;
+        px[o + 3] = 255;
+      }
+
+      // Draw Main Fluid ImageData
+      ctx.putImageData(img, 0, 0);
+
+      // Render Lagrangian Particle Overlay
+      ctx.save();
+      ctx.translate(half, half);
+      ctx.fillStyle = state.showSaturn ? "rgba(255, 235, 170, 0.9)" : "rgba(245, 238, 185, 0.85)";
+
+      for (let p of particles) {
+        if (!state.paused) {
+          // Angular velocity gradient (vortex core rotates faster)
+          const w = (state.spin * 0.85 + 0.22 / (p.r + 0.08)) * 0.028;
+          p.th += w + state.stir * 0.03;
+          if (p.r > 0.80) p.r = 0.08 + Math.random() * 0.1;
+        }
+
+        const pxX = Math.cos(p.th) * p.r * half * 1.6;
+        const pxY = Math.sin(p.th) * p.r * half * 1.6;
+
+        ctx.beginPath();
+        ctx.arc(pxX, pxY, 2.2, 0, TWO_PI);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Animation Loop
+    let lastTime = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      // Friction / Angular momentum decay for manual stir torque
+      state.stir *= Math.exp(-dt * 2.5);
+
+      if (!state.paused) {
+        state.t += dt * (state.spin + state.stir * 1.5);
+      }
+
+      render();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+
+    // Event Controls Wiring
+    document.getElementById('spin').addEventListener('input', e => {
+      state.spin = parseFloat(e.target.value);
+      document.getElementById('spinOut').textContent = state.spin.toFixed(2) + "×";
+    });
+
+    document.getElementById('visc').addEventListener('input', e => {
+      state.visc = parseFloat(e.target.value);
+      document.getElementById('viscOut').textContent = state.visc.toFixed(2);
+    });
+
+    document.getElementById('pp').addEventListener('click', function() {
+      state.paused = !state.paused;
+      this.textContent = state.paused ? "▶ Wznów" : "⏸ Pauza";
+      this.classList.toggle('active', state.paused);
+    });
+
+    document.getElementById('toggleSaturn').addEventListener('click', function() {
+      state.showSaturn = !state.showSaturn;
+      this.classList.toggle('active', state.showSaturn);
+      document.getElementById('saturnOverlay').classList.toggle('visible', state.showSaturn);
+    });
+  })();
+  </script>
+</body>
+</html>
