@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Sześciokąt w filiżance — Symulacja fizyczna</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chivo+Mono:wght@400;600&family=Instrument+Sans:wght@400;500;600;700&display=swap">
+  <style>
+    :root {
+      --bg: #15110f;
+      --panel: #1e1815;
+      --line: #3a2f29;
+      --fg: #ece4d6;
+      --muted: #a89c8c;
+      --accent: #d8d27a;
+      --accent-ink: #1a1608;
+      --font-body: "Instrument Sans", system-ui, -apple-system, sans-serif;
+      --font-data: "Chivo Mono", monospace;
+    }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-body);
+    }
+    .font-mono-custom { font-family: var(--font-data); }
+    canvas { touch-action: none; }
+    input[type=range] { accent-color: var(--accent); }
+  </style>
+</head>
+<body class="min-h-screen py-6 px-4 md:py-10 md:px-8">
+  <div class="max-w-6xl mx-auto space-y-8">
+    <!-- Header Section -->
+    <header class="space-y-2 border-b border-[#3a2f29] pb-6">
+      <div class="flex flex-wrap justify-between items-baseline gap-4">
+        <h1 class="font-mono-custom font-semibold text-2xl sm:text-3xl md:text-4xl tracking-tight text-[#ece4d6]">
+          Sześciokąt w filiżance
+        </h1>
+        <span class="text-xs font-mono-custom px-3 py-1 rounded-full bg-[#3a2f29] text-[#d8d27a]">
+          Fizyka płynów & Saturn
+        </span>
+      </div>
+      <p class="text-[#a89c8c] max-w-3xl text-sm sm:text-base leading-relaxed">
+        Wirująca śmietanka w czarnej kawie tworzy kanciaste wielokąty w wyniku niestabilności ścinania (instabilność Kelvina-Helmholtza w układzie obrotowym). Zjawisko to dokładnie odpowiada sześciobocznemu cyklonowi na biegunie północnym Saturna.
+      </p>
+    </header>
+
+    <!-- Main Interactive Stage -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      
+      <!-- Canvas Column (Filiżanka) -->
+      <div class="lg:col-span-6 flex flex-col items-center space-y-4">
+        <div class="relative w-full max-w-[480px] aspect-square rounded-full shadow-2xl overflow-hidden border-4 border-[#3a2f29] group">
+          <canvas id="cv" width="500" height="500" class="w-full h-full cursor-grab active:cursor-grabbing rounded-full"></canvas>
+          
+          <!-- Saturn Overlay Canvas (hidden by default) -->
+          <canvas id="saturnCv" width="500" height="500" class="absolute inset-0 w-full h-full pointer-events-none opacity-0 transition-opacity duration-500 rounded-full"></canvas>
+
+          <!-- Canvas Hint Overlay -->
+          <div class="absolute bottom-4 left-1/2 -translate-x-1/2 bg-[#15110f]/80 backdrop-blur-md px-3 py-1.5 rounded-full border border-[#3a2f29] text-xs text-[#a89c8c] pointer-events-none transition-opacity duration-300 opacity-90 group-hover:opacity-100 flex items-center gap-2">
+            <svg class="w-4 h-4 text-[#d8d27a]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"></path></svg>
+            <span>Zamieszaj myszą / palcem</span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 w-full max-w-[480px] justify-between">
+          <button id="toggleSaturn" type="button" class="flex-1 py-2.5 px-4 rounded-lg border border-[#3a2f29] bg-[#1e1815] hover:border-[#a89c8c] text-xs font-mono-custom flex items-center justify-center gap-2 transition-colors">
+            <span class="w-2.5 h-2.5 rounded-full bg-[#d8d27a]" id="saturnDot"></span>
+            <span>Porównanie z Saturnem (Cassini)</span>
+          </button>
+          <button id="toggleTracers" type="button" class="py-2.5 px-4 rounded-lg border border-[#3a2f29] bg-[#1e1815] hover:border-[#a89c8c] text-xs font-mono-custom transition-colors" aria-pressed="true">
+            Cząsteczki: ON
+          </button>
+        </div>
+      </div>
+
+      <!-- Controls & Readout Panel -->
+      <div class="lg:col-span-6 bg-[#1e1815] border border-[#3a2f29] rounded-xl p-5 md:p-6 space-y-6 shadow-xl">
+        
+        <!-- Main State Readout -->
+        <div class="space-y-1 border-b border-[#3a2f29] pb-4">
+          <div class="flex items-baseline justify-between">
+            <div class="flex items-baseline gap-3">
+              <span class="font-mono-custom text-4xl md:text-5xl font-bold text-[#d8d27a]" id="mReadout">6</span>
+              <span class="text-xl font-semibold text-[#ece4d6]" id="nameReadout">Sześciokąt</span>
+            </div>
+            <span class="text-xs font-mono-custom px-2.5 py-1 rounded bg-[#3a2f29]" id="stateBadge">Reżim stabilny</span>
+          </div>
+          <p class="text-sm text-[#a89c8c]" id="subReadout">Dokładny odpowiednik struktury biegunowej Saturna.</p>
+        </div>
+
+        <!-- Dynamic Controls -->
+        <div class="space-y-5">
+          
+          <!-- Physical Parameter: Rotation / Rossby -->
+          <div class="space-y-1.5">
+            <div class="flex justify-between text-xs font-mono-custom text-[#a89c8c]">
+              <label for="spin">Prędkość obrotu (Liczba Rossby'ego Ro)</label>
+              <output id="spinOut" class="text-[#ece4d6] font-semibold">1.20× (Ro ≈ 0.28)</output>
+            </div>
+            <input id="spin" type="range" min="0.2" max="3.5" step="0.05" value="1.2" class="w-full h-2 bg-[#15110f] rounded-lg cursor-pointer">
+            <div class="flex justify-between text-[10px] text-[#a89c8c] font-mono-custom px-1">
+              <span>0.2× (Laminar/Chaos)</span>
+              <span>1.0× (Trójkąt)</span>
+              <span>2.2× (Sześciokąt)</span>
+              <span>3.5× (Turbulencja)</span>
+            </div>
+          </div>
+
+          <!-- Physical Parameter: Viscosity -->
+          <div class="space-y-1.5">
+            <div class="flex justify-between text-xs font-mono-custom text-[#a89c8c]">
+              <label for="viscosity">Lepkość / Tłumienie (Re)</label>
+              <output id="viscOut" class="text-[#ece4d6] font-semibold">Normalna</output>
+            </div>
+            <input id="viscosity" type="range" min="0.2" max="2.0" step="0.05" value="1.0" class="w-full h-2 bg-[#15110f] rounded-lg cursor-pointer">
+          </div>
+
+          <!-- Presets for Specific Regimes -->
+          <div class="space-y-2">
+            <label class="text-xs font-mono-custom text-[#a89c8c] uppercase tracking-wider block">Reżimy fizyczne (Lab Oxford)</label>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="regimePresets">
+              <button type="button" data-spin="0.75" class="py-2 px-3 text-xs border border-[#3a2f29] rounded-lg font-mono-custom hover:bg-[#3a2f29] transition-all">N3 (Trójkąt)</button>
+              <button type="button" data-spin="1.1" class="py-2 px-3 text-xs border border-[#3a2f29] rounded-lg font-mono-custom hover:bg-[#3a2f29] transition-all">N4 (Kwadrat)</button>
+              <button type="button" data-spin="1.55" class="py-2 px-3 text-xs border border-[#3a2f29] rounded-lg font-mono-custom hover:bg-[#3a2f29] transition-all">N5 (Pięciokąt)</button>
+              <button type="button" data-spin="2.1" class="py-2 px-3 text-xs border border-[#3a2f29] rounded-lg font-mono-custom hover:bg-[#3a2f29] transition-all font-bold text-[#d8d27a]">N6 (Saturn)</button>
+            </div>
+          </div>
+
+          <!-- Action Buttons -->
+          <div class="flex gap-3 pt-2">
+            <button id="stirBtn" type="button" class="flex-1 py-3 px-4 bg-[#d8d27a] text-[#1a1608] font-semibold rounded-lg text-sm hover:brightness-110 transition-all font-mono-custom flex items-center justify-center gap-2">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+              Impuls mieszania (Stir)
+            </button>
+            <button id="pp" type="button" class="py-3 px-5 border border-[#3a2f29] rounded-lg text-sm font-mono-custom hover:border-[#a89c8c] transition-colors">
+              Pauza
+            </button>
+          </div>
+
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Explanatory Notes & Physics Background -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4 border-t border-[#3a2f29]">
+      <div class="space-y-2">
+        <h3 class="font-mono-custom text-xs uppercase tracking-wider text-[#d8d27a] font-semibold">1. Wyłanianie się modów (Rossby)</h3>
+        <p class="text-xs sm:text-sm text-[#ece4d6] leading-relaxed">
+          Wstęga cieczy nie zmienia płynnie liczby boków. Wraz ze wzrostem prędkości obrotu ($Ro$), bezwymiarowa szerokość strumienia wymusza skokowe przejścia fazowe (histerezę) pomiędzy dyskretnymi stanami harmonicznymi $N=3, 4, 5, 6$.
+        </p>
+      </div>
+      <div class="space-y-2">
+        <h3 class="font-mono-custom text-xs uppercase tracking-wider text-[#d8d27a] font-semibold">2. Niestabilność secondary / Rozpad</h3>
+        <p class="text-xs sm:text-sm text-[#ece4d6] leading-relaxed">
+          Zbyt wysoka lub zbyt niska prędkość powoduje przekroczenie krytycznej liczby Reynoldsa ścinania. Porządek geometryczny ulega zniszczeniu – wielokąt rozpada się na chaotyczne wiry i turbulencję meandrującą.
+        </p>
+      </div>
+      <div class="space-y-2">
+        <h3 class="font-mono-custom text-xs uppercase tracking-wider text-[#d8d27a] font-semibold">3. Znaczniki cząsteczkowe (Tracers)</h3>
+        <p class="text-xs sm:text-sm text-[#ece4d6] leading-relaxed">
+          Zawieszone drobiny śmietanki wizualizują profil prędkości kątowej $\Omega(r)$. Rdzeń wiruje jak ciało sztywne, podczas gdy zewnętrzna krawędź ulega silnemu ścinaniu, nadając cząsteczkom tor epicykloidalny.
+        </p>
+      </div>
+    </div>
+
+    <footer class="text-xs text-[#a89c8c] pt-4 border-t border-[#3a2f29]/50 font-mono-custom flex flex-wrap justify-between gap-2">
+      <span>Model hydrodynamiczny oparty na eksperymentach Oxford Rotographic (2010).</span>
+      <span>EXPERYMENT PSYHO Edition</span>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      // Setup main interactive canvas
+      const cv = document.getElementById('cv');
+      const ctx = cv.getContext('2d');
+      const N = cv.width;
+      const half = N / 2;
+      const img = ctx.createImageData(N, N);
+      const px = img.data;
+
+      // Pre-calculated polar coordinates grid
+      const RHO = new Float32Array(N * N);
+      const THE = new Float32Array(N * N);
+      for (let y = 0; y < N; y++) {
+        for (let x = 0; x < N; x++) {
+          const idx = y * N + x;
+          const dx = (x + 0.5 - half) / half;
+          const dy = (y + 0.5 - half) / half;
+          RHO[idx] = Math.sqrt(dx * dx + dy * dy);
+          THE[idx] = Math.atan2(dy, dx) + Math.PI;
+        }
+      }
+
+      // Setup Saturn Overlay Canvas render
+      const saturnCv = document.getElementById('saturnCv');
+      const sCtx = saturnCv.getContext('2d');
+      function drawSaturnOverlay() {
+        const cx = 250, cy = 250;
+        sCtx.clearRect(0, 0, 500, 500);
+        
+        // Atmosphere background
+        const grad = sCtx.createRadialGradient(cx, cy, 10, cx, cy, 230);
+        grad.addColorStop(0, '#363422');
+        grad.addColorStop(0.4, '#4a482d');
+        grad.addColorStop(0.75, '#2b2c20');
+        grad.addColorStop(0.95, '#12130e');
+        grad.addColorStop(1, '#000000');
+        sCtx.fillStyle = grad;
+        sCtx.beginPath();
+        sCtx.arc(cx, cy, 230, 0, Math.PI * 2);
+        sCtx.fill();
+
+        // Hexagon jet stream path (Cassini pseudo-false color view)
+        sCtx.strokeStyle = 'rgba(216, 210, 122, 0.45)';
+        sCtx.lineWidth = 14;
+        sCtx.beginPath();
+        const rHex = 125;
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI / 3) - Math.PI / 6;
+          const x = cx + rHex * Math.cos(a);
+          const y = cy + rHex * Math.sin(a);
+          if (i === 0) sCtx.moveTo(x, y);
+          else sCtx.lineTo(x, y);
+        }
+        sCtx.closePath();
+        sCtx.stroke();
+
+        // Central Polar Eye Cyclone
+        sCtx.fillStyle = 'rgba(180, 80, 40, 0.6)';
+        sCtx.beginPath();
+        sCtx.arc(cx, cy, 22, 0, M

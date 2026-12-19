@@ -1,0 +1,79 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Sześciokąt w filiżance</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chivo+Mono:wght@400;600&family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: filiżanka (canvas) po lewej, sterowanie i opis po prawej; na telefonie jedna kolumna.
+   Strona celowo jednomotywowa: ciemna jak kawa o szóstej rano. */
+:root {
+  --bg: #15110f;
+  --panel: #1e1815;
+  --line: #3a2f29;
+  --fg: #ece4d6;
+  --muted: #a89c8c;
+  --accent: #d8d27a;      /* śmietanka z filmu, zielonkawa żółć */
+  --accent-ink: #1a1608;
+  --font-body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "Chivo Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.55;
+  padding-block: 28px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 28px; }
+header h1 { font-family: var(--font-data); font-weight: 600; font-size: clamp(1.5rem, 4.5vw, 2.3rem); letter-spacing: -0.02em; margin: 0 0 6px; text-wrap: balance; }
+header p { margin: 0; color: var(--muted); max-width: 60ch; }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+@media (max-width: 760px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.cup { width: 100%; max-width: 520px; margin: 0 auto; }
+canvas { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 50%; background: #000; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: grid; gap: 20px; min-width: 0; }
+.readout { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.readout .m { font-family: var(--font-data); font-size: 3.2rem; font-weight: 600; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.readout .name { font-size: 1.15rem; font-weight: 600; }
+.readout .sub { color: var(--muted); font-size: 0.9rem; flex-basis: 100%; }
+.ctl { display: grid; gap: 8px; }
+.ctl label { font-family: var(--font-data); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); display: flex; justify-content: space-between; gap: 12px; }
+.ctl output { color: var(--fg); font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; accent-color: var(--accent); height: 28px; }
+.presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+button { font: inherit; font-size: 0.9rem; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 10px 6px; cursor: pointer; min-height: 44px; }
+button:hover { border-color: var(--muted); }
+button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; gap: 8px; }
+.row button { flex: 1; }
+.notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 28px; padding-top: 4px; }
+@media (max-width: 760px) { .notes { grid-template-columns: minmax(0, 1fr); } }
+.notes h2 { font-family: var(--font-data); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); margin: 0 0 6px; font-weight: 600; }
+.notes p { margin: 0; color: var(--fg); max-width: 62ch; }
+.fine { color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--line); padding-top: 14px; max-width: 80ch; }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Sześciokąt w filiżance</h1>
+    <p>Wir ze śmietanki w czarnej kawie ma kanciaste brzegi, tak jak biegun północny Saturna. Zmieniaj liczbę boków i prędkość mieszania.</p>
+  </header>
+
+  <div class="stage">
+    <div class="cup"><canvas id="cv" width="420" height="420" role="img" aria-label="Widok z góry na filiżankę kawy, w której wirująca śmietanka tworzy wielokąt"></canvas></div>
+
+    <div class="panel">
+      <div class="readout" aria-live="polite">
+        <span class="m" id="m">6</span>
+        <span class="name" id="nm">sześciokąt</span>
+        <span class="sub" id="sb">Tak wygląda Saturn.</span>
+      </div>
+
+      <div class="ctl">
+        <label for="sides">Liczba boków <output id="sidesOut">6.00</output></label>
+        <input id="sides" type="range" min="3" max="6" step="0.
