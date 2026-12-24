@@ -34,7 +34,7 @@ button.on{border-color:var(--warn);box-shadow:inset 0 0 0 1px var(--warn)}
 const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d'),TAU=Math.PI*2;
 const N=['Cisza','Czerwony','Pomarańczowy','Żółty','Zielony','Niebieski','Indygo','Biały hologram'],
 C=['#9aa0a8','#ff4a42','#ff9500','#ffd60a','#43d66b','#3a8dff','#9d6bff','#ffffff'];
-let n=0,r=0,locked=false,hold=false,paused=false,sound=true,glocke=false,blue=false;
+let n=0,r=0,locked=false,hold=false,paused=false,sound=true,glocke=false,gm=0,blue=false;
 let mode='wait',it=0,t=0,gt=0,last=0,seq=-1,st=0,yaw=-.55,pitch=.95,W=0,H=0,ac=null,played=0;
 const trail=[];
 
@@ -45,6 +45,12 @@ function tone(f,len=.7,vol=.05){
  g.gain.setValueAtTime(.001,T);g.gain.exponentialRampToValueAtTime(vol,T+.03);g.gain.exponentialRampToValueAtTime(.0001,T+len);
  o.connect(g);g.connect(ac.destination);o.start(T);o.stop(T+len+.05)}catch(e){}
 }
+/* odblokowanie dźwięku w geście użytkownika (iOS Safari) */
+function unlockAudio(){
+ try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();
+ if(ac.state!=='running'){ac.resume().catch(()=>{});const b=ac.createBufferSource();b.buffer=ac.createBuffer(1,1,22050);b.connect(ac.destination);b.start(0)}}catch(e){}
+}
+['pointerdown','pointerup','touchend','click','keydown'].forEach(ev=>addEventListener(ev,unlockAudio,true));
 const bell=()=>[523,659,784].forEach((f,i)=>tone(f,2.2,.05/(i+1)));
 const ks=C.map((c,i)=>{const b=document.createElement('button');b.textContent=i;b.style.background=c;b.setAttribute('aria-label',N[i]);
  b.onclick=()=>{seq=-1;game();set(i)};$('k').append(b);return b});
@@ -89,9 +95,11 @@ function drawIntro(dt){
 
 /* świat */
 function field(u,v){
- if(glocke){const b=(gt%4)/4,d=Math.exp(-2.2*b);return(Math.sin(5*u)*Math.sin(4.5*v)*Math.cos(TAU*b*3)+.5*Math.sin(3*(u+v))*Math.cos(TAU*b*4.7))*.2*d}
  const k=2.6+n*.35,w=.5+n*.22;
- return(Math.sin(k*(u*.62+v*.78)-t*w*2)+Math.sin(k*(-.98*u+.2*v)-t*w*1.7))*(.035+n*.012)*(1+r*.4)}
+ const base=(Math.sin(k*(u*.62+v*.78)-t*w*2)+Math.sin(k*(-.98*u+.2*v)-t*w*1.7))*(.035+n*.012)*(1+r*.4);
+ if(!gm)return base;
+ const p=(gt%4)/4,d=Math.exp(-2.2*p),ring=(Math.sin(5*u)*Math.sin(4.5*v)*Math.cos(TAU*p*3)+.5*Math.sin(3*(u+v))*Math.cos(TAU*p*4.7))*.2*d;
+ return base+(ring-base)*gm}
 function proj(u,v,h){const c=Math.cos(yaw),s=Math.sin(yaw),X=u*c-v*s,Y=u*s+v*c,cp=Math.cos(pitch),sp=Math.sin(pitch),
  y=Y*cp-h*sp,z=Y*sp+h*cp,S=Math.min(W*.4,H*.36),f=3.6/(3.6+z*.6);return[W/2+X*S*f,H*.56+y*S*f]}
 function path(pts,col,w=1){x.beginPath();pts.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]));x.strokeStyle=col;x.lineWidth=w;x.stroke()}
@@ -115,18 +123,21 @@ function drawGame(dt){
   if(r>.92)locked=true;if(r<.6)locked=false;
   if(seq>=0){st+=dt;if(st>3){st=0;if(seq<7)set(++seq);else seq=-1}}
  }
+ gm=glocke?1:Math.max(0,gm-dt/1.2);
  const gold=a=>blue?`rgba(225,238,255,${a})`:`rgba(233,196,106,${a})`;
  /* kostka */
  const cube=[];for(const Z of[-.45,.45])for(const[a,b]of[[-1,-1],[1,-1],[1,1],[-1,1]])cube.push(proj(a,b,Z));
- const ea=glocke?.8:.2;
+ const ea=.2+.6*gm;
  for(let i=0;i<4;i++){path([cube[i],cube[(i+1)%4]],gold(ea));path([cube[4+i],cube[4+(i+1)%4]],gold(ea));path([cube[i],cube[4+i]],gold(ea))}
  /* dwie rodziny złotych nici */
  for(let i=0;i<=16;i++){const a=-1+i/8,A=[],B=[];
   for(let j=0;j<=40;j++){const b=-1+j/20;A.push(proj(b,a,field(b,a)));B.push(proj(a,b,field(a,b)+.025))}
   path(A,gold(.55),1.2);x.globalAlpha=.45;path(B,col,1);x.globalAlpha=1}
- if(glocke){
+ if(gm){
+  x.globalAlpha=gm;
   for(let q=0;q<6;q++){const g=q*TAU/6+.3,p=[];for(let s=0;s<=10;s++){const d=.14+s*.08,w=Math.sin(s+t*2+q)*.03;p.push(proj(Math.cos(g)*d+w,Math.sin(g)*d-w,field(Math.cos(g)*d,Math.sin(g)*d)+.04))}path(p,'#c9784a',2)}
   for(const[a,b]of[[-1,-1],[1,-1],[1,1],[-1,1]]){const p=[];for(let s=0;s<=140;s++){const g=s/20*TAU;p.push(proj(a+.11*Math.cos(g),b+.11*Math.sin(g),-.3+s/140*.6))}path(p,'#d68a58',1.5)}
+  x.globalAlpha=1;
  }
  /* portal */
  const ring=[];for(let i=0;i<=36;i++)ring.push(proj(.16*Math.cos(i/36*TAU),.16*Math.sin(i/36*TAU),.02));
@@ -171,7 +182,11 @@ cv.onpointerup=cv.onpointercancel=()=>drag=null;
 const h=$('h'),catchOn=()=>{if(mode!=='game'){game();set(n)}hold=true;h.classList.add('on')},catchOff=()=>{hold=false;h.classList.remove('on')};
 h.onpointerdown=e=>{h.setPointerCapture(e.pointerId);catchOn()};h.onpointerup=h.onpointercancel=h.onlostpointercapture=catchOff;
 h.oncontextmenu=e=>e.preventDefault();
-$('intro').onclick=()=>{seq=-1;mode='intro';it=0;played=0;paused=false;pause()};
+function reset(){
+ seq=-1;st=0;r=0;locked=false;hold=false;glocke=false;gm=0;gt=0;t=0;yaw=-.55;pitch=.95;trail.length=0;drag=null;paused=false;pause();
+ n=0;ks.forEach((b,j)=>b.classList.toggle('on',j===0));$('g').classList.remove('on');$('h').classList.remove('on');
+}
+$('intro').onclick=()=>{reset();mode='intro';it=0;played=0};
 $('q').onclick=()=>{game();paused=false;pause();seq=0;st=0;set(0)};
 function pause(){$('p').classList.toggle('on',paused);$('p').textContent=paused?'Wznów':'Pauza'}
 $('p').onclick=()=>{paused=!paused;pause()};
